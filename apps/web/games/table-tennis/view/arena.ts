@@ -1,45 +1,57 @@
 import * as THREE from 'three';
+import { createAdBoards, createRoof, createStand } from '../../engine/three/stage';
+import { roughnessNoise, rubberFloorTexture } from '../../engine/three/textures';
 import { TABLE } from '../TableTennisPhysics';
+
+/** Home-colour accents scattered through an otherwise realistic, muted crowd. */
+const FANS = [0xff8a3d, 0xc23a3a, 0xf4f1ea];
 
 export function createArena(): THREE.Group {
   const root = new THREE.Group();
-  const wall = new THREE.MeshStandardMaterial({ color: 0x2f6fad, roughness: 0.92, metalness: 0 });
-  const floorMat = new THREE.MeshStandardMaterial({ color: 0x1f3f66, roughness: 0.78, metalness: 0.02 });
+  const floorMat = new THREE.MeshStandardMaterial({ color: 0x1a1d24, roughness: 0.85, metalness: 0.02, roughnessMap: roughnessNoise(16, 91) });
   const metal = new THREE.MeshStandardMaterial({ color: 0xb8c0c8, roughness: 0.35, metalness: 0.65 });
+  // ITTF-style matte blue top: low gloss so the lights don't wash it out to white.
   const blue = new THREE.MeshPhysicalMaterial({
-    color: 0x1a78c7,
-    roughness: 0.28,
-    metalness: 0.02,
-    clearcoat: 0.55,
-    clearcoatRoughness: 0.28,
+    color: 0x163f7a,
+    roughness: 0.7,
+    metalness: 0,
+    clearcoat: 0.08,
+    clearcoatRoughness: 0.5,
   });
   const white = new THREE.MeshStandardMaterial({ color: 0xf7fbff, roughness: 0.4, metalness: 0.02 });
 
-  const floor = new THREE.Mesh(new THREE.BoxGeometry(14, 0.18, 16), floorMat);
-  floor.position.set(0, -0.09, 1.2);
+  // Competition hall: dark arena floor, a red playing surround, branded barriers and full stands.
+  const floor = new THREE.Mesh(new THREE.BoxGeometry(40, 0.18, 40), floorMat);
+  floor.position.set(0, -0.09, 2);
   floor.receiveShadow = true;
   root.add(floor);
+  const surround = new THREE.Mesh(
+    new THREE.PlaneGeometry(9, 13),
+    new THREE.MeshStandardMaterial({ map: rubberFloorTexture([92, 28, 36], 5), roughness: 0.78, metalness: 0 }),
+  );
+  surround.rotation.x = -Math.PI / 2;
+  surround.position.set(0, 0.002, 0.8);
+  surround.receiveShadow = true;
+  root.add(surround);
 
-  const back = new THREE.Mesh(new THREE.BoxGeometry(14, 4.8, 0.2), wall);
-  back.position.set(0, 2.35, 6.4);
-  back.receiveShadow = true;
-  root.add(back);
-  const left = new THREE.Mesh(new THREE.BoxGeometry(0.2, 4.8, 12), wall);
-  left.position.set(-6.4, 2.35, 1);
-  root.add(left);
-  const right = left.clone();
-  right.position.x = 6.4;
-  root.add(right);
-
-  // Soft room glow panels instead of arcade beams.
-  for (const x of [-2.2, 0, 2.2]) {
-    const panel = new THREE.Mesh(
-      new THREE.BoxGeometry(1.6, 0.05, 0.35),
-      new THREE.MeshStandardMaterial({ color: 0xf4f7ff, emissive: 0xdde7ff, emissiveIntensity: 1.1, roughness: 0.45 }),
-    );
-    panel.position.set(x, 4.45, 0.4);
-    root.add(panel);
+  const backBoards = createAdBoards(9, 0.72, '#ff8a3d');
+  backBoards.position.set(0, 0, 7.3);
+  root.add(backBoards);
+  for (const side of [-1, 1]) {
+    const boards = createAdBoards(13, 0.72, '#ff8a3d');
+    boards.position.set(side * 4.5, 0, 0.8);
+    boards.rotation.y = Math.PI / 2;
+    root.add(boards);
+    const stand = createStand({ length: 18, rows: 10, seatColor: 0x26304d, crowdColors: FANS, rowRise: 0.5 });
+    stand.position.set(side * 6.6, 0, 1.5);
+    stand.rotation.y = side * (Math.PI / 2);
+    root.add(stand);
   }
+  const endStand = createStand({ length: 16, rows: 12, seatColor: 0x26304d, crowdColors: FANS, rowRise: 0.5 });
+  endStand.position.set(0, 0, 8.6);
+  root.add(endStand);
+
+  root.add(createRoof({ width: 18, length: 18, height: 7.5, centerZ: 2 }));
 
   root.add(table(blue, white, metal));
   root.add(lights());
@@ -136,9 +148,10 @@ function netMaterial(): THREE.MeshStandardMaterial {
 
 function lights(): THREE.Group {
   const group = new THREE.Group();
-  group.add(new THREE.AmbientLight(0xd7e6f7, 0.42));
-  group.add(new THREE.HemisphereLight(0xe8f2ff, 0x2a4060, 0.55));
-  const sun = new THREE.DirectionalLight(0xfff8ef, 1.55);
+  // Competition lighting: the table sits in a bright pool, the stands fall off into shadow.
+  group.add(new THREE.AmbientLight(0xd7e6f7, 0.12));
+  group.add(new THREE.HemisphereLight(0xe8f2ff, 0x3a1a20, 0.35));
+  const sun = new THREE.DirectionalLight(0xfff8ef, 1.35);
   sun.position.set(-1.8, 5.8, -1.2);
   sun.target.position.set(0, 0.76, 0.15);
   sun.castShadow = true;
@@ -152,12 +165,12 @@ function lights(): THREE.Group {
   sun.shadow.bias = -0.00025;
   sun.shadow.normalBias = 0.02;
   group.add(sun, sun.target);
-  const fill = new THREE.DirectionalLight(0xb9d6ff, 0.45);
+  const fill = new THREE.DirectionalLight(0xb9d6ff, 0.3);
   fill.position.set(2.4, 3.2, 2.5);
   group.add(fill);
   for (const x of [-0.8, 0.8]) {
-    const spot = new THREE.SpotLight(0xf7f4ff, 28, 10, 0.6, 0.7, 1.5);
-    spot.position.set(x, 4.2, 0.15);
+    const spot = new THREE.SpotLight(0xf7f4ff, 11, 14, 0.55, 0.9, 1.6);
+    spot.position.set(x, 6.8, 0.15);
     spot.target.position.set(x * 0.15, 0.76, 0);
     group.add(spot, spot.target);
   }

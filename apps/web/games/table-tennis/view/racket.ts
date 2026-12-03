@@ -2,11 +2,17 @@ import * as THREE from 'three';
 
 export function createRacket(rubberColor: number, scale = 1): THREE.Group {
   const root = new THREE.Group();
-  const wood = new THREE.MeshStandardMaterial({ color: 0xc2a06a, roughness: 0.48, metalness: 0.04 });
-  const rubber = new THREE.MeshStandardMaterial({ color: rubberColor, roughness: 0.52, metalness: 0.02 });
-  const grip = new THREE.MeshStandardMaterial({ color: 0x111418, roughness: 0.78 });
-  const handle = new THREE.Mesh(new THREE.CylinderGeometry(0.015 * scale, 0.017 * scale, 0.11 * scale, 12), grip);
+  const wood = new THREE.MeshStandardMaterial({ color: 0xc8a46e, roughness: 0.5, metalness: 0.02 });
+  const rubber = new THREE.MeshPhysicalMaterial({ color: rubberColor, roughness: 0.62, metalness: 0, sheen: 0.4, sheenRoughness: 0.6 });
+  const backRubber = new THREE.MeshPhysicalMaterial({ color: 0x0d0f12, roughness: 0.6, metalness: 0, sheen: 0.3 });
+  const grip = new THREE.MeshStandardMaterial({ color: 0xb48a58, roughness: 0.55 });
+  // Flared wooden handle.
+  const handle = new THREE.Mesh(new THREE.CylinderGeometry(0.014 * scale, 0.019 * scale, 0.1 * scale, 14), grip);
   handle.position.y = 0.02 * scale;
+  const back = new THREE.Mesh(new THREE.CylinderGeometry(0.077 * scale, 0.077 * scale, 0.002 * scale, 32), backRubber);
+  back.rotation.x = Math.PI / 2;
+  back.position.set(0, 0.118 * scale, -0.0055 * scale);
+  root.add(back);
   const blade = new THREE.Mesh(new THREE.CylinderGeometry(0.078 * scale, 0.08 * scale, 0.009 * scale, 32), rubber);
   blade.rotation.x = Math.PI / 2;
   blade.position.set(0, 0.118 * scale, 0);
@@ -34,10 +40,11 @@ export function createPlayerRacket(): THREE.Group {
   cuff.rotation.z = 0.18;
 
   const hand = new THREE.Mesh(new THREE.SphereGeometry(0.04, 14, 12), skin);
-  hand.scale.set(1.1, 0.7, 1.2);
+  hand.scale.set(0.9, 0.62, 1.0);
   hand.position.set(0.01, -0.03, 0.01);
 
-  const racket = createRacket(0x14171c, 1.05);
+  // Red forehand rubber faces the player, as on a real competition bat.
+  const racket = createRacket(0xa8182a, 0.92);
   racket.position.set(0, 0.03, -0.01);
   racket.rotation.x = -0.12;
   racket.rotation.z = -0.08;

@@ -1,4 +1,5 @@
 import { clamp } from '@motionplay/shared';
+import { executionError, solveShot } from '../engine/aim';
 
 /** Official table dimensions, in meters. The player stands on the negative-Z end. */
 export const TABLE = {
@@ -18,7 +19,14 @@ export const TABLE = {
   winBy: 2,
 } as const;
 
-export const STRIKE_REACH = 0.92;
+/** Lateral reach from aim line to ball center (meters). Generous for playability. */
+export const STRIKE_REACH = 0.95;
+/** Racket face half-width used for swept collision assist. */
+export const RACKET_HALF_WIDTH = 0.16;
+/** Racket face half-height. */
+export const RACKET_HALF_HEIGHT = 0.1;
+/** How far behind the table end the player contact pocket extends. */
+export const PLAYER_REACH_Z = 0.85;
 
 export type Side = 'player' | 'opponent';
 export type TableShot = 'forehand' | 'backhand' | 'smash' | 'flick';
@@ -112,37 +120,50 @@ export function serveStrike(ball: Ball, shot: ShotInput): Ball {
   };
 }
 
-export function strike(ball: Ball, shot: ShotInput): Ball {
+/**
+ * Return a ball toward a chosen landing spot on the far half.
+ *
+ * Root cause this replaces: returns used fixed velocities, so smashes landed long ~100% of the time
+ * and any off-centre contact (aimError) sprayed the ball off the table — the point then went to
+ * the opponent even though the player clearly hit it. Now the shot picks a target on the table and
+ * the solver finds the launch velocity under this game's own drag/spin integrator. Only a genuinely
+ * mistimed contact (|aimError| near 1) adds placement error, and a true mishit is an explicit miss.
+ */
+export function strike(ball: Ball, shot: ShotInput, random: () => number = Math.random): Ball {
   const sign = shot.side === 'player' ? 1 : -1;
   const intensity = clamp(shot.intensity, 0.2, 1);
-  const contactZ =
-    shot.side === 'player'
-      ? Math.min(ball.z, -0.25)
-      : Math.max(ball.z, 0.25);
+  const contactZ = shot.side === 'player' ? Math.min(ball.z, -0.25) : Math.max(ball.z, 0.25);
   const contactY = Math.max(ball.y, TABLE.surfaceY + TABLE.ballRadius + 0.08);
-  // Aim for a landing on the far half so returns stay in play.
-  const deep = shot.kind === 'smash' ? 0.95 : shot.kind === 'flick' ? 0.55 : 0.72;
-  const targetZ = sign * (TABLE.halfLength * deep);
-  const travel = Math.max(0.55, Math.abs(targetZ - contactZ));
-  const flight = shot.kind === 'smash' ? 0.48 - intensity * 0.06 : shot.kind === 'flick' ? 0.72 : 0.58 - intensity * 0.04;
-  const vz = sign * (travel / Math.max(0.4, flight));
-  const spin = shot.angle * 1.6 + (shot.kind === 'forehand' ? 0.12 : shot.kind === 'backhand' ? -0.12 : 0);
-  const vx = shot.aimError * (TABLE.halfWidth * 0.55) / flight + spin * 0.12;
-  const peak = shot.kind === 'smash' ? 0.22 : 0.34 + shot.height * 0.12;
-  const vy = (TABLE.surfaceY + peak - contactY + 0.5 * TABLE.gravity * flight * flight) / flight;
-  const netClear = TABLE.surfaceY + TABLE.netHeight + 0.06 - contactY;
-  const timeToNet = Math.max(0.1, Math.abs(contactZ) / Math.abs(vz));
-  const needArc = (netClear + 0.5 * TABLE.gravity * timeToNet * timeToNet) / timeToNet + 0.2;
-  return {
-    x: ball.x,
-    y: contactY,
-    z: contactZ,
-    vx,
-    vy: Math.max(vy, needArc, 0.9),
-    vz: clamp(vz, -7.2, 7.2),
-    spin,
-    topspin: shot.kind === 'smash' ? 0.7 : 0.95 + intensity * 0.25,
-  };
+  const spin = clamp(shot.angle, -1, 1) * 0.6 + (shot.kind === 'forehand' ? 0.08 : shot.kind === 'backhand' ? -0.08 : 0);
+  const topspin = shot.kind === 'smash' ? 0.7 : shot.kind === 'flick' ? 0.3 : 0.95 + intensity * 0.25;
+  const start: Ball = { x: ball.x, y: contactY, z: contactZ, vx: 0, vy: 0, vz: 0, spin, topspin };
+
+  const depth =
+    shot.kind === 'smash' ? 0.8 : shot.kind === 'flick' ? 0.4 : 0.55 + intensity * 0.2 + (shot.height - 0.5) * 0.1;
+  // Racket angle steers placement (aim the face where you want the ball to go).
+  const lateral = clamp(shot.angle, -1, 1) * TABLE.halfWidth * 0.75 * sign;
+  const quality = clamp(1 - Math.abs(shot.aimError) * 0.85, 0, 1);
+  const r = () => random() * 2 - 1;
+  const error = executionError(quality, 0.7, r);
+  let targetX = clamp(lateral, -TABLE.halfWidth * 0.82, TABLE.halfWidth * 0.82) + error.x;
+  let targetZ = sign * clamp(TABLE.halfLength * depth + error.z, 0.22, TABLE.halfLength - 0.06);
+  if (quality < 0.2) {
+    // A frame-edge mishit: clearly off the end or the side, never a mysterious "in".
+    if (random() < 0.5) targetX = Math.sign(r() || 1) * (TABLE.halfWidth + 0.25);
+    else targetZ = sign * (TABLE.halfLength + 0.3);
+  }
+  const flightTime = shot.kind === 'smash' ? 0.36 - intensity * 0.05 : shot.kind === 'flick' ? 0.72 : 0.56 - intensity * 0.08;
+  const solved = solveShot({
+    start,
+    target: { x: targetX, z: targetZ },
+    groundY: TABLE.surfaceY + TABLE.ballRadius,
+    flightTime,
+    step: integrate,
+    gravity: TABLE.gravity,
+    net: { z: 0, top: TABLE.surfaceY + TABLE.netHeight + TABLE.ballRadius, margin: quality < 0.2 ? 0 : 0.025 },
+    maxSpeed: 16,
+  });
+  return { ...start, vx: solved.vx, vy: solved.vy, vz: solved.vz };
 }
 
 /** True when the ball is in a hittable pocket for this side. */
@@ -150,14 +171,78 @@ export function canStrike(ball: Ball, aimX: number, side: Side, requireBounce = 
   if (requireBounce && bounces && bounces[side] < 1) return false;
   const depth =
     side === 'player'
-      ? ball.z < 0.05 && ball.z > -TABLE.halfLength - 0.75
-      : ball.z > 0.35 && ball.z < TABLE.halfLength + 0.75;
+      ? ball.z < 0.12 && ball.z > -TABLE.halfLength - PLAYER_REACH_Z
+      : ball.z > 0.28 && ball.z < TABLE.halfLength + PLAYER_REACH_Z;
   const coming =
     side === 'player'
-      ? ball.vz < 2.4 || ball.z < -0.35
-      : ball.vz > -2.4 || ball.z > 0.35;
-  const height = ball.y > TABLE.surfaceY - 0.02 && ball.y < TABLE.surfaceY + 1.05;
+      ? ball.vz < 2.8 || ball.z < -0.28
+      : ball.vz > -2.8 || ball.z > 0.28;
+  const height = ball.y > TABLE.surfaceY - 0.04 && ball.y < TABLE.surfaceY + 1.15;
   return depth && coming && height && Math.abs(ball.x - aimX) <= STRIKE_REACH;
+}
+
+/**
+ * Continuous (swept) collision assist between two ball samples and a racket aim line.
+ * Avoids missing fast balls that tunnel through a single-frame overlap test.
+ */
+export function sweptCanStrike(
+  prev: Ball,
+  next: Ball,
+  aimX: number,
+  side: Side,
+  requireBounce = true,
+  bounces?: Record<Side, number>,
+): boolean {
+  if (canStrike(next, aimX, side, requireBounce, bounces)) return true;
+  if (canStrike(prev, aimX, side, requireBounce, bounces)) return true;
+  // Sample midpoint — catches tunneling between substeps.
+  const mid: Ball = {
+    x: (prev.x + next.x) * 0.5,
+    y: (prev.y + next.y) * 0.5,
+    z: (prev.z + next.z) * 0.5,
+    vx: (prev.vx + next.vx) * 0.5,
+    vy: (prev.vy + next.vy) * 0.5,
+    vz: (prev.vz + next.vz) * 0.5,
+    spin: next.spin,
+    topspin: next.topspin,
+  };
+  return canStrike(mid, aimX, side, requireBounce, bounces);
+}
+
+/** Planar distance from racket aim to ball (for diagnostics / hit assist). */
+export function racketBallDistance(ball: Ball, aimX: number, side: Side): number {
+  const racketZ = side === 'player' ? Math.min(ball.z, -0.4) : Math.max(ball.z, 0.4);
+  const dx = ball.x - aimX;
+  const dz = ball.z - racketZ;
+  const dy = ball.y - (TABLE.surfaceY + 0.18);
+  return Math.hypot(dx, dy * 0.6, dz * 0.35);
+}
+
+/**
+ * Forgiving hit assist: a valid swing connects when the ball is close enough,
+ * even if the strict bounce gate has not quite opened yet (early contact after own-half approach).
+ */
+export function hitAssistReady(
+  ball: Ball,
+  aimX: number,
+  side: Side,
+  bounces: Record<Side, number>,
+  swingAge: number,
+): boolean {
+  // Rules: the ball must bounce once on the receiver's half before it may be struck (no volleys).
+  if (bounces[side] < 1) return false;
+  if (canStrike(ball, aimX, side, true, bounces)) return true;
+  const depth =
+    side === 'player'
+      ? ball.z < -0.15 && ball.z > -TABLE.halfLength - 0.55
+      : ball.z > 0.4 && ball.z < TABLE.halfLength + 0.55;
+  const close = Math.abs(ball.x - aimX) <= STRIKE_REACH * 0.72;
+  const height = ball.y > TABLE.surfaceY + 0.02 && ball.y < TABLE.surfaceY + 0.95;
+  const approaching =
+    side === 'player' ? ball.vz < 0.5 : ball.vz > -0.5;
+  // Only assist after the ball has crossed mid-table toward us.
+  const pastMid = side === 'player' ? ball.z < -0.2 : ball.z > 0.2;
+  return depth && close && height && approaching && pastMid && swingAge < 0.85;
 }
 
 export function stepTableTennis(ball: Ball, dt: number): StepEvent {
@@ -290,7 +375,7 @@ function judgeBounce(facts: RallyFacts, side: Side): Ruling {
   return PLAY;
 }
 
-function integrate(ball: Ball, dt: number): Ball {
+export function integrate(ball: Ball, dt: number): Ball {
   const speed = Math.hypot(ball.vx, ball.vy, ball.vz);
   const drag = TABLE.drag * speed;
   let vx = ball.vx - ball.vx * drag * dt;

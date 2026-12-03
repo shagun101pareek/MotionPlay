@@ -63,7 +63,7 @@ export function netFault(prev: Ball, next: Ball): boolean {
 }
 
 export function reachable(ball: Ball, x: number, z: number): boolean {
-  return ball.y > 0.2 && ball.y < 3.2 && Math.hypot(ball.x - x, ball.z - z) < 1.8;
+  return ball.y > 0.12 && ball.y < 3.5 && Math.hypot(ball.x - x, ball.z - z) < 2.15;
 }
 
 export function clampPlayer(z: number): number {

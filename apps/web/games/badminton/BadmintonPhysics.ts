@@ -70,8 +70,9 @@ export function shotVelocity(
   };
 }
 
-export function inReach(shuttle: Shuttle, x: number, z: number, reach = 1.5): boolean {
-  if (shuttle.y < 0.15 || shuttle.y > 3.1) return false;
+export function inReach(shuttle: Shuttle, x: number, z: number, reach = 1.85): boolean {
+  // Forgiving contact window — rewards timing without requiring perfect alignment.
+  if (shuttle.y < 0.08 || shuttle.y > 3.4) return false;
   return Math.hypot(shuttle.x - x, shuttle.z - z) <= reach;
 }
 
