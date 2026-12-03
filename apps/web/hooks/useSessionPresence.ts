@@ -1,8 +1,20 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { ClientEvents, ServerEvents, isValidRoomId, normalizeRoomId } from '@motionplay/shared';
-import type { ClientRole, ControllerConnectedPayload, ControllerDisconnectedPayload, Difficulty, GameId, PlayMode, RoomErrorPayload, RoomJoinedPayload, RoomStatus } from '@motionplay/shared';
+import { ClientEvents, ServerEvents, isDifficulty, isGameId, isPlayMode, isValidRoomId, normalizeRoomId } from '@motionplay/shared';
+import type {
+  ClientRole,
+  ControllerConnectedPayload,
+  ControllerDisconnectedPayload,
+  ControllerSeats,
+  ControllerSlot,
+  Difficulty,
+  GameId,
+  PlayMode,
+  RoomErrorPayload,
+  RoomJoinedPayload,
+  RoomStatus,
+} from '@motionplay/shared';
 import { readToken, writeToken } from '@/lib/session';
 import { getSocket } from '@/lib/socket';
 
@@ -12,11 +24,15 @@ export interface SessionPresence {
   connection: 'connecting' | 'online' | 'offline';
   joined: boolean;
   status: RoomStatus;
+  /** True when any phone is linked (host) or when this phone holds its seat (controller). */
   controllerConnected: boolean;
+  /** Which controller seats are filled — each player is tracked independently. */
+  controllers: ControllerSeats;
   hostConnected: boolean;
   error: string | null;
   errorCode: string | null;
-  gameId: GameId;
+  /** Null until ROOM_JOINED provides a validated catalog id. Never defaults to a specific game. */
+  gameId: GameId | null;
   mode: PlayMode;
   difficulty: Difficulty;
 }
@@ -26,15 +42,16 @@ const idle: Omit<SessionPresence, 'roomId' | 'valid'> = {
   joined: false,
   status: 'waiting',
   controllerConnected: false,
+  controllers: { 1: false, 2: false },
   hostConnected: false,
   error: null,
   errorCode: null,
-  gameId: 'table-tennis',
+  gameId: null,
   mode: 'single',
   difficulty: 'medium',
 };
 
-export function useSessionPresence(roomId: string, role: ClientRole): SessionPresence {
+export function useSessionPresence(roomId: string, role: ClientRole, slot: ControllerSlot = 1): SessionPresence {
   const normalized = normalizeRoomId(roomId);
   const valid = isValidRoomId(normalized);
   const [presence, setPresence] = useState(idle);
@@ -59,36 +76,40 @@ export function useSessionPresence(roomId: string, role: ClientRole): SessionPre
       socket.emit(ClientEvents.JOIN_ROOM, {
         roomId: normalized,
         role,
-        sessionToken: readToken(role, normalized),
+        ...(role === 'controller' ? { slot } : {}),
+        sessionToken: readToken(role, normalized, slot),
       });
     };
 
     const onJoined = (payload: RoomJoinedPayload) => {
       if (payload.roomId !== normalized) return;
-      if (payload.role === role && payload.sessionToken) writeToken(role, normalized, payload.sessionToken);
+      const mine = payload.role === role && (role === 'host' || (payload.slot ?? 1) === slot);
+      if (mine && payload.sessionToken) writeToken(role, normalized, payload.sessionToken, slot);
       setPresence((current) => ({
         ...current,
-        joined: payload.role === role ? true : current.joined,
+        joined: mine ? true : current.joined,
         status: payload.status,
-        controllerConnected: payload.controllerConnected,
+        controllers: payload.controllers ?? current.controllers,
+        controllerConnected: anySeat(payload.controllers, payload.controllerConnected),
         hostConnected: payload.hostConnected,
         connection: 'online',
         error: payload.hostConnected && current.errorCode === 'HOST_DISCONNECTED' ? null : current.error,
         errorCode: payload.hostConnected && current.errorCode === 'HOST_DISCONNECTED' ? null : current.errorCode,
-        gameId: payload.gameId ?? current.gameId,
-        mode: payload.mode ?? current.mode,
-        difficulty: payload.difficulty ?? current.difficulty,
+        // Only accept a validated catalog id — never fall back to a sibling game default.
+        gameId: isGameId(payload.gameId) ? payload.gameId : current.gameId,
+        mode: isPlayMode(payload.mode) ? payload.mode : current.mode,
+        difficulty: isDifficulty(payload.difficulty) ? payload.difficulty : current.difficulty,
       }));
     };
 
     const onControllerConnected = (payload: ControllerConnectedPayload) => {
       if (payload.roomId !== normalized) return;
-      setPresence((current) => ({ ...current, controllerConnected: true }));
+      setPresence((current) => ({ ...current, controllers: payload.controllers, controllerConnected: anySeat(payload.controllers, true) }));
     };
 
     const onControllerDisconnected = (payload: ControllerDisconnectedPayload) => {
       if (payload.roomId !== normalized) return;
-      setPresence((current) => ({ ...current, controllerConnected: false }));
+      setPresence((current) => ({ ...current, controllers: payload.controllers, controllerConnected: anySeat(payload.controllers, false) }));
     };
 
     const onError = (payload: RoomErrorPayload) => {
@@ -124,7 +145,11 @@ export function useSessionPresence(roomId: string, role: ClientRole): SessionPre
       socket.off(ServerEvents.CONTROLLER_DISCONNECTED, onControllerDisconnected);
       socket.off(ServerEvents.ROOM_ERROR, onError);
     };
-  }, [normalized, role, valid]);
+  }, [normalized, role, valid, slot]);
 
   return { roomId: normalized, valid, ...presence };
+}
+
+function anySeat(seats: ControllerSeats | undefined, fallback: boolean): boolean {
+  return seats ? seats[1] || seats[2] : fallback;
 }
