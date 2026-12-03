@@ -1,13 +1,47 @@
-node_modules
-.next
-dist
-.turbo
-coverage
-*.log
-.DS_Store
-.env
-.env.local
-.env.*.local
-certs/
+# Dependencies & build
+node_modules/
+.next/
+out/
+dist/
+build/
+.turbo/
+coverage/
 *.tsbuildinfo
 .vercel
+
+# Logs & OS
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+.DS_Store
+Thumbs.db
+
+# Environment & secrets (keep committed *.example templates)
+.env
+.env.*
+!.env.example
+!.env.*.example
+
+# TLS / local HTTPS certs & private keys
+certs/
+*.pem
+*.key
+*.p12
+*.pfx
+*.crt
+*.cer
+
+# Local / editor / tooling
+*.local
+.idea/
+.vscode/
+.cursor/
+*.swp
+*.swo
+
+# Test & debug artifacts
+.playwright/
+playwright-report/
+test-results/
+.run-test.log
