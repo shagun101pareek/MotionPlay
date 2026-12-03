@@ -11,36 +11,42 @@ export interface GestureThresholds {
   movementAccel: number;
 }
 
+/**
+ * Medium defaults tuned for comfortable living-room swings.
+ * Previous 220°/s floor rejected many real phone swings; 150°/s still ignores idle tilt.
+ */
 export const DEFAULT_THRESHOLDS: GestureThresholds = {
-  swingDegPerSec: 220,
-  smashDegPerSec: 340,
-  flickDegPerSec: 260,
-  minDurationMs: 48,
-  cooldownMs: 300,
-  minConfidence: 0.55,
-  movementAccel: 8,
+  swingDegPerSec: 150,
+  smashDegPerSec: 280,
+  flickDegPerSec: 200,
+  minDurationMs: 40,
+  cooldownMs: 280,
+  minConfidence: 0.42,
+  movementAccel: 7,
 };
 
 export function thresholdsFromPeak(peakDegPerSec: number): GestureThresholds {
-  const swing = clamp(peakDegPerSec * 0.62, 150, 480);
+  const swing = clamp(peakDegPerSec * 0.48, 110, 420);
   return {
     swingDegPerSec: swing,
-    smashDegPerSec: clamp(peakDegPerSec * 0.9, swing + 40, 760),
-    flickDegPerSec: clamp(peakDegPerSec * 0.72, 170, 560),
-    minDurationMs: 48,
-    cooldownMs: 300,
-    minConfidence: 0.55,
-    movementAccel: 8,
+    smashDegPerSec: clamp(peakDegPerSec * 0.82, swing + 35, 720),
+    flickDegPerSec: clamp(peakDegPerSec * 0.62, 140, 520),
+    minDurationMs: 40,
+    cooldownMs: 280,
+    minConfidence: 0.42,
+    movementAccel: 7,
   };
 }
 
 export interface MotionFrame {
   t: number;
-  /** Relative pitch, degrees. Negative means the phone is tipped back from the calibrated neutral. */
-  beta: number;
-  rotation: { alpha: number; beta: number; gamma: number };
+  /** Grip-independent swing rates in deg/s (see processing/orientationMath#swingRates). */
+  rates: { yaw: number; chop: number; twist: number };
+  /** Total angular speed in deg/s. */
+  magnitude: number;
+  /** Linear acceleration in m/s², device frame. Used for step/jump gestures. */
   linear: { x: number; y: number; z: number };
-  /** Unit vector that points "up" for this grip. Defaults to device +Y. */
+  /** Unit vector that points "up" in device coordinates. */
   up: { x: number; y: number; z: number };
 }
 

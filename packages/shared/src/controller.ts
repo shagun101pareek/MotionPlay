@@ -1,3 +1,5 @@
+import type { ControllerSlot } from './games.js';
+
 export const GESTURE_TYPES = [
   'FOREHAND_SWING',
   'BACKHAND_SWING',
@@ -88,16 +90,49 @@ export interface ControllerButtonPayload {
   timestamp: number;
 }
 
+/**
+ * Everything the server relays to the host carries the seat it came from.
+ * The slot is stamped by the server from the socket's seat — never read from the phone's payload —
+ * so one phone can never drive (or score for) the other player.
+ */
 export interface RelayedControllerInput extends ControllerInputPayload {
+  slot: ControllerSlot;
   serverTime: number;
 }
 
 export interface RelayedControllerGesture extends ControllerGesturePayload {
+  slot: ControllerSlot;
   serverTime: number;
 }
 
 export interface RelayedControllerButton extends ControllerButtonPayload {
+  slot: ControllerSlot;
   serverTime: number;
+}
+
+export const FEEDBACK_KINDS = ['hit', 'serve', 'point-won', 'point-lost', 'miss', 'wicket', 'boundary', 'match-won', 'match-lost', 'your-turn'] as const;
+export type FeedbackKind = (typeof FEEDBACK_KINDS)[number];
+
+/** Host → server: tell one controller what just happened so it can buzz / flash. */
+export interface HostFeedbackPayload {
+  roomId: string;
+  slot: ControllerSlot;
+  kind: FeedbackKind;
+  intensity: number;
+  /** Short label shown on the phone, e.g. "Smash!" or "15–30". */
+  label?: string;
+}
+
+/** Server → controller. */
+export interface ControllerFeedbackPayload {
+  roomId: string;
+  kind: FeedbackKind;
+  intensity: number;
+  label?: string;
+}
+
+export function isFeedbackKind(value: unknown): value is FeedbackKind {
+  return typeof value === 'string' && (FEEDBACK_KINDS as readonly string[]).includes(value);
 }
 
 export function isGestureType(value: unknown): value is GestureType {

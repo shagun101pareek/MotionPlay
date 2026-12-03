@@ -8,6 +8,9 @@ export const ClientEvents = {
   PAUSE_GAME: 'PAUSE_GAME',
   RESTART_GAME: 'RESTART_GAME',
   LEAVE_ROOM: 'LEAVE_ROOM',
+  HOST_FEEDBACK: 'HOST_FEEDBACK',
+  /** Controller → server round-trip probe; acked with server time. */
+  PING: 'PING',
 } as const;
 
 export const ServerEvents = {
@@ -22,6 +25,7 @@ export const ServerEvents = {
   GAME_PAUSED: 'GAME_PAUSED',
   GAME_RESTARTED: 'GAME_RESTARTED',
   ROOM_ERROR: 'ROOM_ERROR',
+  CONTROLLER_FEEDBACK: 'CONTROLLER_FEEDBACK',
 } as const;
 
 export type ClientEventName = (typeof ClientEvents)[keyof typeof ClientEvents];

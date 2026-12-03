@@ -4,16 +4,15 @@ import {
   clamp,
   clampUnit,
   emptyControllerState,
-  smoothValue,
 } from '@motionplay/shared';
 import type { Axis3, ControllerState, GestureSample, GestureType, OrientationSample } from '@motionplay/shared';
 import { CalibrationManager, type CalibrationResult } from './calibration/calibrationManager.js';
 import type { CalibrationPhase } from './calibration/calibrationManager.js';
-import { GestureRecognizer } from './gestures/gestureRecognizer.js';
+import { GestureRecognizer, type GesturePhase } from './gestures/gestureRecognizer.js';
 import type { MotionFrame } from './gestures/gestureTypes.js';
 import { PointerTracker, type PointerGesture, type SwipeDirection } from './input/pointerTracker.js';
-import { LowPass } from './processing/sensorFilter.js';
-import { normalizeMotion, orientMotion } from './processing/motionNormalizer.js';
+import { OneEuroFilter } from './processing/oneEuro.js';
+import { eulerToMatrix, poseOf, swingRates, yawBetween, type Mat3, type SwingRates } from './processing/orientationMath.js';
 import { GravitySeparator, resolveAcceleration } from './sensors/accelerometer.js';
 import { createBrowserSensorSource, type SensorSource } from './sensors/browserSensors.js';
 import type { SensorCapabilities } from './sensors/sensorCapabilities.js';
@@ -23,6 +22,11 @@ import type { RawSensorSample } from './types/sensorData.js';
 const ZERO_EULER: OrientationSample = { alpha: 0, beta: 0, gamma: 0 };
 const ZERO_AXIS: Axis3 = { x: 0, y: 0, z: 0 };
 const UP: Axis3 = { x: 0, y: 1, z: 0 };
+const IDENTITY: Mat3 = [1, 0, 0, 0, 1, 0, 0, 0, 1];
+/** Degrees of lean / pitch / turn that reach full deflection at sensitivity 1. */
+const LEAN_SPAN = 24;
+const PITCH_SPAN = 30;
+const YAW_SPAN = 40;
 
 const SWIPE_GESTURE: Record<SwipeDirection, GestureType> = {
   left: 'LEFT_MOVEMENT',
@@ -30,6 +34,31 @@ const SWIPE_GESTURE: Record<SwipeDirection, GestureType> = {
   forward: 'FORWARD_MOVEMENT',
   backward: 'BACKWARD_MOVEMENT',
 };
+
+export interface SensitivityAxes {
+  horizontal: number;
+  vertical: number;
+  racket: number;
+}
+
+export interface MotionDiagnostics {
+  gamma: number;
+  beta: number;
+  alpha: number;
+  rotation: OrientationSample;
+  acceleration: Axis3;
+  neutral: OrientationSample;
+  movement: { horizontal: number; vertical: number };
+  racketAngle: number;
+  sensitivity: SensitivityAxes;
+  deadZone: number;
+  gesturePhase: GesturePhase;
+  lastGesture: string | null;
+  lastIntensity: number;
+  rotationAvailable: boolean;
+  usingDerivedRate: boolean;
+  calibrated: boolean;
+}
 
 export interface MotionControllerOptions {
   source?: SensorSource;
@@ -63,7 +92,7 @@ function normalizeUp(gravity: Axis3 | null): Axis3 | null {
 
 /**
  * Turns phone sensors and touch into a game-agnostic controller stream.
- * Games should consume ControllerState and gesture events, never these sensor APIs.
+ * Continuous tilt (movement) and discrete swings (gestures) are independent pipelines.
  */
 export class MotionController {
   private readonly source: SensorSource;
@@ -73,38 +102,42 @@ export class MotionController {
   private readonly gestures = new GestureRecognizer();
   private readonly pointers = new PointerTracker();
   private readonly gravity = new GravitySeparator();
-  private readonly filterA = new LowPass(0.35);
-  private readonly filterB = new LowPass(0.35);
-  private readonly filterG = new LowPass(0.35);
-  private readonly rateA = new LowPass(0.55);
-  private readonly rateB = new LowPass(0.55);
-  private readonly rateG = new LowPass(0.55);
+  // Adaptive smoothing on continuous, wrap-free quantities (never on raw Euler angles).
+  private readonly leanFilter = new OneEuroFilter(1.1, 0.03);
+  private readonly pitchFilter = new OneEuroFilter(1.1, 0.03);
+  private readonly yawFilter = new OneEuroFilter(0.9, 0.02);
   private readonly listeners = new Set<(event: ControllerEngineEvent) => void>();
 
   private running = false;
   private permission: PermissionStatus = 'unknown';
   private capabilities: SensorCapabilities;
-  private sensitivity = 1;
-  private deadZone = 0.04;
-  private portrait = true;
+  private sensitivity: SensitivityAxes = { horizontal: 1, vertical: 1, racket: 1 };
+  private deadZone = 0.035;
+  private screenAngle = 0;
   private sequence = 0;
   private state: ControllerState = emptyControllerState();
   private rawOrientation: OrientationSample | null = null;
-  private filteredOrientation: OrientationSample | null = null;
+  private matrix: Mat3 | null = null;
+  private matrixTime = 0;
+  private neutralMatrix: Mat3 = IDENTITY;
+  private neutralPose = { lean: 0, pitch: 0 };
+  private pose = { lean: 0, pitch: 0, yaw: 0 };
+  private rates: SwingRates = { yaw: 0, chop: 0, twist: 0, magnitude: 0 };
   private rotation: OrientationSample = { ...ZERO_EULER };
   private linear: Axis3 = { ...ZERO_AXIS };
   private up: Axis3 = { ...UP };
   private rotationAvailable = false;
+  private usingDerivedRate = false;
   private accelerationAvailable = false;
-  private smoothedH = 0;
-  private smoothedV = 0;
-  private smoothedAngle = 0;
+  private heldStick = { h: 0, v: 0 };
   private stick: { x: number | null; y: number | null } = { x: null, y: null };
   private motionSamples = 0;
   private sawRotation = false;
   private sawLinear = false;
   private sawGravity = false;
   private touchCooldownUntil = 0;
+  private swingHoldUntil = 0;
+  private lastGestureLabel: string | null = null;
 
   constructor(options: MotionControllerOptions = {}) {
     this.source = options.source ?? createBrowserSensorSource();
@@ -146,10 +179,29 @@ export class MotionController {
     this.pointers.cancel();
   }
 
+  /** Multi-sample recenter without disconnecting. */
   calibrate(): CalibrationResult {
-    const result = this.calibration.recenter(this.rawOrientation, this.clock());
-    this.afterCalibration(result);
-    return result;
+    const now = this.clock();
+    this.calibration.beginRecenter(now);
+    this.emitCalibration();
+    const started = now;
+    const windowMs = this.calibration.getRecenterWindowMs();
+    const poll = () => {
+      const t = this.clock();
+      this.calibration.observeNeutral(this.rawOrientation, t);
+      if (t - started < windowMs) {
+        this.scheduler.delay(40, poll);
+        return;
+      }
+      const result = this.calibration.finishRecenter(this.rawOrientation, t);
+      this.afterCalibration(result);
+    };
+    this.scheduler.delay(40, poll);
+    return {
+      ok: true,
+      reason: 'Recentering…',
+      profile: this.calibration.getProfile(),
+    };
   }
 
   beginCalibration(): void {
@@ -158,9 +210,26 @@ export class MotionController {
   }
 
   captureNeutral(): CalibrationResult {
-    const result = this.calibration.captureNeutral(this.rawOrientation, this.clock());
-    this.afterCalibration(result);
-    return result;
+    // Buffer ~420ms of orientation samples, then average a stable neutral (rejects outliers).
+    this.calibration.beginNeutralCapture(this.clock());
+    this.emitCalibration();
+    const started = this.clock();
+    const poll = () => {
+      const now = this.clock();
+      this.calibration.observeNeutral(this.rawOrientation, now);
+      if (now - started < 420) {
+        this.scheduler.delay(40, poll);
+        return;
+      }
+      const result = this.calibration.captureNeutral(this.rawOrientation, now);
+      this.afterCalibration(result);
+    };
+    this.scheduler.delay(40, poll);
+    return {
+      ok: true,
+      reason: 'Sampling neutral orientation…',
+      profile: this.calibration.getProfile(),
+    };
   }
 
   beginSwingCapture(): void {
@@ -192,13 +261,45 @@ export class MotionController {
     return this.permission;
   }
 
+  getDiagnostics(): MotionDiagnostics {
+    const profile = this.calibration.getProfile();
+    return {
+      gamma: this.pose.lean - this.neutralPose.lean,
+      beta: this.pose.pitch - this.neutralPose.pitch,
+      alpha: this.pose.yaw,
+      rotation: { ...this.rotation },
+      acceleration: { ...this.linear },
+      neutral: { ...profile.neutral },
+      movement: { ...this.state.movement },
+      racketAngle: this.state.racketAngle,
+      sensitivity: { ...this.sensitivity },
+      deadZone: this.deadZone,
+      gesturePhase: this.gestures.getPhase(),
+      lastGesture: this.lastGestureLabel,
+      lastIntensity: this.gestures.getLastIntensity(),
+      rotationAvailable: this.rotationAvailable,
+      usingDerivedRate: this.usingDerivedRate,
+      calibrated: profile.neutralCaptured,
+    };
+  }
+
   subscribe(listener: (event: ControllerEngineEvent) => void): () => void {
     this.listeners.add(listener);
     return () => this.listeners.delete(listener);
   }
 
   setSensitivity(value: number): void {
-    this.sensitivity = clamp(value, MIN_SENSITIVITY, MAX_SENSITIVITY);
+    const next = clamp(value, MIN_SENSITIVITY, MAX_SENSITIVITY);
+    this.sensitivity = { horizontal: next, vertical: next, racket: next };
+    this.republish(this.clock());
+  }
+
+  setSensitivityAxes(axes: Partial<SensitivityAxes>): void {
+    this.sensitivity = {
+      horizontal: clamp(axes.horizontal ?? this.sensitivity.horizontal, MIN_SENSITIVITY, MAX_SENSITIVITY),
+      vertical: clamp(axes.vertical ?? this.sensitivity.vertical, MIN_SENSITIVITY, MAX_SENSITIVITY),
+      racket: clamp(axes.racket ?? this.sensitivity.racket, MIN_SENSITIVITY, MAX_SENSITIVITY),
+    };
     this.republish(this.clock());
   }
 
@@ -208,9 +309,21 @@ export class MotionController {
   }
 
   setPortrait(portrait: boolean): void {
-    if (this.portrait === portrait) return;
-    this.portrait = portrait;
+    this.setScreenAngle(portrait ? 0 : 90);
+  }
+
+  /** screen.orientation.angle — 0, 90, 180 or 270. Keeps "left" meaning the player's left in any hold. */
+  setScreenAngle(angle: number): void {
+    const normalized = ((Math.round(angle / 90) * 90) % 360 + 360) % 360;
+    if (normalized === this.screenAngle) return;
+    this.screenAngle = normalized;
+    this.refreshNeutral();
+    this.resetFilters();
     this.republish(this.clock());
+  }
+
+  setHandedness(hand: 'right' | 'left'): void {
+    this.gestures.setHandedness(hand);
   }
 
   getState(): ControllerState {
@@ -249,6 +362,7 @@ export class MotionController {
       confidence: clamp(confidence, 0, 1),
       source: 'touch',
     };
+    this.lastGestureLabel = type;
     this.emit({ type: 'gesture', gesture, sequence: this.nextSequence(), timestamp });
     return gesture;
   }
@@ -286,85 +400,137 @@ export class MotionController {
 
   private ingest(sample: RawSensorSample): void {
     this.noteCapabilities(sample);
+    const t = sample.timestamp;
+
     if (sample.orientation) {
-      const alpha = sample.orientation.alpha;
-      const beta = sample.orientation.beta;
-      const gamma = sample.orientation.gamma;
+      const { alpha, beta, gamma } = sample.orientation;
       if (alpha !== null && beta !== null && gamma !== null && [alpha, beta, gamma].every(Number.isFinite)) {
         this.rawOrientation = { alpha, beta, gamma };
-        this.filteredOrientation = {
-          alpha: this.filterA.push(alpha),
-          beta: this.filterB.push(beta),
-          gamma: this.filterG.push(gamma),
+        this.calibration.noteOrientation(this.rawOrientation);
+        const previous = this.matrix;
+        const previousTime = this.matrixTime;
+        this.matrix = eulerToMatrix(alpha, beta, gamma);
+        this.matrixTime = t;
+        const pose = poseOf(this.matrix, this.screenAngle);
+        this.pose = {
+          lean: this.leanFilter.push(pose.lean, t),
+          pitch: this.pitchFilter.push(pose.pitch, t),
+          yaw: this.yawFilter.push(yawBetween(this.neutralMatrix, this.matrix), t),
         };
+        if (this.capabilities.rotationRate === false && previous && t > previousTime) {
+          this.deriveRates(previous, this.matrix, (t - previousTime) / 1000);
+        }
       }
     }
 
-    const rotationSample = sample.rotationRate;
-    if (
-      rotationSample &&
-      rotationSample.alpha !== null &&
-      rotationSample.beta !== null &&
-      rotationSample.gamma !== null &&
-      [rotationSample.alpha, rotationSample.beta, rotationSample.gamma].every(Number.isFinite)
-    ) {
-      this.rotation = {
-        alpha: this.rateA.push(rotationSample.alpha),
-        beta: this.rateB.push(rotationSample.beta),
-        gamma: this.rateG.push(rotationSample.gamma),
-      };
+    // True gyro sample: this is the only input to the swing recognizer when a gyro exists.
+    let gyroFrame = false;
+    const rate = sample.rotationRate;
+    if (rate && rate.alpha !== null && rate.beta !== null && rate.gamma !== null && [rate.alpha, rate.beta, rate.gamma].every(Number.isFinite)) {
+      this.rotation = { alpha: rate.alpha, beta: rate.beta, gamma: rate.gamma };
+      this.rates = swingRates(this.matrix ?? this.neutralMatrix, this.rotation, this.screenAngle);
       this.rotationAvailable = true;
+      this.usingDerivedRate = false;
+      gyroFrame = true;
     }
 
     const resolved = resolveAcceleration(sample.acceleration, sample.accelerationIncludingGravity, this.gravity);
-    this.linear = resolved.linear;
-    this.accelerationAvailable = resolved.available;
-    const up = normalizeUp(resolved.gravity);
-    if (up) this.up = up;
-
-    if (this.calibration.isCapturingSwing()) {
-      this.calibration.observeSwing(Math.hypot(this.rotation.alpha, this.rotation.beta, this.rotation.gamma), sample.timestamp);
+    if (sample.acceleration || sample.accelerationIncludingGravity) {
+      this.linear = resolved.linear;
+      this.accelerationAvailable = resolved.available;
+      const up = normalizeUp(resolved.gravity);
+      if (up) this.up = up;
     }
 
-    this.publish(sample.timestamp, true);
+    if (this.calibration.isCollectingNeutral()) {
+      this.calibration.observeNeutral(this.rawOrientation, t);
+    }
+    if (this.calibration.isCapturingSwing() && (gyroFrame || this.usingDerivedRate)) {
+      this.calibration.observeSwing(this.rates.magnitude, t);
+    }
+
+    const feedGesture = gyroFrame || (this.usingDerivedRate && Boolean(sample.orientation));
+    this.publish(t, feedGesture);
+  }
+
+  /** Fallback for phones without a gyro rate: angular velocity from successive orientation matrices. */
+  private deriveRates(previous: Mat3, current: Mat3, dt: number): void {
+    if (dt <= 0.004 || dt > 0.25) return;
+    // Rd = R_t · R_{t-1}^T ≈ I + [ω]× dt (world frame).
+    const d = (row: number, col: number) =>
+      current[row * 3] * previous[col * 3] + current[row * 3 + 1] * previous[col * 3 + 1] + current[row * 3 + 2] * previous[col * 3 + 2];
+    const rad = 180 / Math.PI;
+    const wx = ((d(2, 1) - d(1, 2)) / 2 / dt) * rad;
+    const wy = ((d(0, 2) - d(2, 0)) / 2 / dt) * rad;
+    const wz = ((d(1, 0) - d(0, 1)) / 2 / dt) * rad;
+    // World → device: ω_device = R^T ω_world. Orientation deltas are noisier than a gyro, so soften.
+    const soften = 0.7;
+    const dx = (current[0] * wx + current[3] * wy + current[6] * wz) * soften;
+    const dy = (current[1] * wx + current[4] * wy + current[7] * wz) * soften;
+    const dz = (current[2] * wx + current[5] * wy + current[8] * wz) * soften;
+    this.rotation = { alpha: dz, beta: dx, gamma: dy };
+    this.rates = swingRates(current, this.rotation, this.screenAngle);
+    this.rotationAvailable = true;
+    this.usingDerivedRate = true;
   }
 
   private republish(timestamp: number): void {
     this.publish(timestamp, false);
   }
 
-  private publish(timestamp: number, fromSensor: boolean): void {
-    const orientation = this.filteredOrientation ?? this.calibration.getProfile().neutral;
-    const oriented = orientMotion({
-      orientation,
-      rotation: this.rotationAvailable ? this.rotation : ZERO_EULER,
-      linear: this.accelerationAvailable ? this.linear : ZERO_AXIS,
-      neutral: this.calibration.getProfile().neutral,
-      portrait: this.portrait,
-    });
-    const normalized = normalizeMotion({
-      oriented,
-      sensitivity: this.sensitivity,
-      deadZone: this.deadZone,
-    });
-    this.smoothedH = smoothValue(this.smoothedH, normalized.horizontal, 0.5);
-    this.smoothedV = smoothValue(this.smoothedV, normalized.vertical, 0.5);
-    this.smoothedAngle = smoothValue(this.smoothedAngle, normalized.racketAngle, 0.45);
+  private scale(deltaDeg: number, span: number, sensitivity: number): number {
+    const full = span / clamp(sensitivity, MIN_SENSITIVITY, MAX_SENSITIVITY);
+    const raw = clampUnit(deltaDeg / full);
+    const magnitude = Math.abs(raw);
+    if (magnitude <= this.deadZone) return 0;
+    // Re-scale past the dead zone so there is no jump at its edge.
+    return Math.sign(raw) * clampUnit((magnitude - this.deadZone) / (1 - this.deadZone));
+  }
+
+  private publish(timestamp: number, feedGesture: boolean): void {
+    const leanDelta = this.pose.lean - this.neutralPose.lean;
+    const pitchDelta = this.pose.pitch - this.neutralPose.pitch;
+    let horizontal = this.scale(leanDelta, LEAN_SPAN, this.sensitivity.horizontal);
+    let vertical = this.scale(pitchDelta, PITCH_SPAN, this.sensitivity.vertical);
+    // Turning the face clockwise (seen from above) aims right.
+    const racketAngle = this.scale(-this.pose.yaw, YAW_SPAN, this.sensitivity.racket);
+
+    // A swing physically tilts the phone. Hold the pre-swing stick so a shot never also lurches the player.
+    const phase = this.gestures.getPhase();
+    const swinging = phase === 'swinging' || phase === 'preparing' || timestamp < this.swingHoldUntil;
+    if (swinging) {
+      horizontal = this.heldStick.h;
+      vertical = this.heldStick.v;
+    } else {
+      this.heldStick = { h: horizontal, v: vertical };
+    }
 
     const sequence = this.nextSequence();
     this.state = {
-      orientation: normalized.orientation,
-      rotation: normalized.rotation,
-      acceleration: normalized.acceleration,
-      movement: {
-        horizontal: this.stick.x ?? this.smoothedH,
-        vertical: this.stick.y ?? this.smoothedV,
+      orientation: {
+        alpha: clamp(this.pose.yaw, -180, 180),
+        beta: clamp(pitchDelta, -180, 180),
+        gamma: clamp(leanDelta, -180, 180),
       },
-      racketAngle: this.smoothedAngle,
+      rotation: {
+        alpha: clamp(this.rates.twist, -2000, 2000),
+        beta: clamp(this.rates.chop, -2000, 2000),
+        gamma: clamp(this.rates.yaw, -2000, 2000),
+      },
+      acceleration: {
+        x: clamp(this.accelerationAvailable ? this.linear.x : 0, -80, 80),
+        y: clamp(this.accelerationAvailable ? this.linear.y : 0, -80, 80),
+        z: clamp(this.accelerationAvailable ? this.linear.z : 0, -80, 80),
+      },
+      movement: {
+        horizontal: this.stick.x ?? horizontal,
+        vertical: this.stick.y ?? vertical,
+      },
+      racketAngle,
       buttons: this.state.buttons,
       sensors: {
-        orientation: this.filteredOrientation !== null,
-        rotation: this.rotationAvailable && this.capabilities.rotationRate === true,
+        orientation: this.matrix !== null,
+        rotation: this.rotationAvailable,
         acceleration: this.accelerationAvailable,
       },
       sequence,
@@ -372,17 +538,32 @@ export class MotionController {
     };
     this.emit({ type: 'state', state: this.state });
 
-    if (!fromSensor || !this.rotationAvailable) return;
+    if (!feedGesture || !this.rotationAvailable) return;
     const frame: MotionFrame = {
       t: timestamp,
-      beta: oriented.verticalDeg,
-      rotation: normalized.rotation,
-      linear: normalized.acceleration,
-      up: this.portrait ? this.up : { x: -this.up.y, y: this.up.x, z: this.up.z },
+      rates: { yaw: this.rates.yaw, chop: this.rates.chop, twist: this.rates.twist },
+      magnitude: this.rates.magnitude,
+      linear: this.accelerationAvailable ? this.linear : ZERO_AXIS,
+      up: this.up,
     };
     const gesture = this.gestures.push(frame);
     if (!gesture) return;
+    this.lastGestureLabel = gesture.type;
+    this.swingHoldUntil = timestamp + 220;
     this.emit({ type: 'gesture', gesture, sequence: this.nextSequence(), timestamp });
+  }
+
+  /** Neutral pose from the calibration profile (raw Euler) → matrix + grip-independent pose. */
+  private refreshNeutral(): void {
+    const profile = this.calibration.getProfile();
+    if (!profile.neutralCaptured) {
+      this.neutralMatrix = this.matrix ?? IDENTITY;
+    } else {
+      const n = profile.neutral;
+      this.neutralMatrix = eulerToMatrix(n.alpha, n.beta, n.gamma);
+    }
+    const pose = poseOf(this.neutralMatrix, this.screenAngle);
+    this.neutralPose = { lean: pose.lean, pitch: pose.pitch };
   }
 
   private noteCapabilities(sample: RawSensorSample): void {
@@ -456,11 +637,25 @@ export class MotionController {
 
   private afterCalibration(result: CalibrationResult): void {
     this.gestures.setThresholds(result.profile.thresholds);
-    this.smoothedH = 0;
-    this.smoothedV = 0;
-    this.smoothedAngle = 0;
+    this.gestures.reset();
+    this.refreshNeutral();
+    this.resetFilters();
+    this.heldStick = { h: 0, v: 0 };
     this.emitCalibration();
+    this.republish(this.clock());
     if (!result.ok && result.reason) this.emit({ type: 'error', message: result.reason });
+    else if (result.ok && result.reason) this.emit({ type: 'error', message: result.reason });
+  }
+
+  private resetFilters(): void {
+    this.leanFilter.reset();
+    this.pitchFilter.reset();
+    this.yawFilter.reset();
+    this.gravity.reset();
+    if (this.matrix) {
+      const pose = poseOf(this.matrix, this.screenAngle);
+      this.pose = { lean: pose.lean, pitch: pose.pitch, yaw: yawBetween(this.neutralMatrix, this.matrix) };
+    }
   }
 
   private emitCalibration(): void {
@@ -481,4 +676,5 @@ export class MotionController {
   }
 }
 
-export type { CalibrationPhase };
+
+export type { CalibrationPhase, GesturePhase };

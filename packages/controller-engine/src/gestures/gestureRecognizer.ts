@@ -2,32 +2,54 @@ import { clamp } from '@motionplay/shared';
 import type { GestureSample } from '@motionplay/shared';
 import { DEFAULT_THRESHOLDS, type GestureThresholds, type MotionFrame } from './gestureTypes.js';
 
+export type GesturePhase = 'idle' | 'preparing' | 'swinging' | 'completed' | 'cooldown';
+
 interface Peaks {
-  alpha: number;
-  beta: number;
-  gamma: number;
-  minBeta: number;
+  yaw: number;
+  chop: number;
+  twist: number;
+  magnitude: number;
 }
 
-const QUIET = 0.45;
+/** Quiet re-arm line as a fraction of the swing threshold (hysteresis). */
+const QUIET = 0.42;
+/** Angular speed that starts tracking a possible swing. */
+const PREPARE = 0.6;
+/** Fire once speed has fallen this far below the swing's own peak — i.e. right after contact. */
+const PAST_PEAK = 0.78;
+/** A swing that is still accelerating this long is fired anyway, so a long wind-up never stalls. */
+const MAX_SWING_MS = 320;
 
 /**
  * Classifies one physical motion into at most one gesture.
- * A swing is armed while angular speed stays high and is emitted once, on the way back down.
- * Further samples from that same swing are ignored until the phone is quiet and the cooldown ends.
+ *
+ * State machine: IDLE → PREPARING → SWINGING → (emit) → COOLDOWN → IDLE.
+ *
+ * The shot is emitted at the peak of the swing — the moment a real racket meets the ball —
+ * rather than after the arm has fully stopped. That removes 100–200 ms of perceived lag.
+ *
+ * Classification uses grip-independent world rates, so a forehand is a forehand whether the
+ * phone is held upright like a handle or flat like a paddle:
+ *  - yaw   (turn about the vertical)        → forehand (+) / backhand (−)
+ *  - chop  (top of the phone driving down)  → overhead smash
+ *  - twist (roll about the phone's long axis, or an upward lift) → flick / drop / loft
+ *
+ * Ordinary tilting never fires a shot: only fast rotation does.
  */
 export class GestureRecognizer {
   private thresholds: GestureThresholds;
-  private tracking = false;
+  private phase: GesturePhase = 'idle';
   private trackStarted = 0;
-  private peaks: Peaks = { alpha: 0, beta: 0, gamma: 0, minBeta: 0 };
+  private peaks: Peaks = { yaw: 0, chop: 0, twist: 0, magnitude: 0 };
   private cooldownUntil = 0;
-  private released = true;
   private moveTracking = false;
   private moveStarted = 0;
   private movePeak = { x: 0, y: 0, z: 0, up: 0 };
   private moveCooldownUntil = 0;
   private moveReleased = true;
+  private lastGesture: GestureSample | null = null;
+  private lastIntensity = 0;
+  private handedness: 1 | -1 = 1;
 
   constructor(thresholds: GestureThresholds = DEFAULT_THRESHOLDS) {
     this.thresholds = thresholds;
@@ -37,81 +59,132 @@ export class GestureRecognizer {
     this.thresholds = thresholds;
   }
 
+  /** Left-handed players swing their forehand clockwise. */
+  setHandedness(hand: 'right' | 'left'): void {
+    this.handedness = hand === 'left' ? -1 : 1;
+  }
+
+  getPhase(): GesturePhase {
+    return this.phase;
+  }
+
+  getLastGesture(): GestureSample | null {
+    return this.lastGesture;
+  }
+
+  getLastIntensity(): number {
+    return this.lastIntensity;
+  }
+
   reset(): void {
-    this.tracking = false;
+    this.phase = 'idle';
     this.cooldownUntil = 0;
-    this.released = true;
     this.moveTracking = false;
     this.moveCooldownUntil = 0;
     this.moveReleased = true;
+    this.lastGesture = null;
+    this.lastIntensity = 0;
   }
 
   push(frame: MotionFrame): GestureSample | null {
-    const angular = Math.hypot(frame.rotation.alpha, frame.rotation.beta, frame.rotation.gamma);
+    const angular = frame.magnitude;
     const swingLine = this.thresholds.swingDegPerSec;
+    const quietLine = swingLine * QUIET;
+    const prepareLine = swingLine * PREPARE;
 
-    if (frame.t < this.cooldownUntil) {
-      if (angular < swingLine * QUIET) this.released = true;
-      return null;
-    }
-    if (!this.released) {
-      if (angular < swingLine * QUIET) this.released = true;
-      else return null;
-    }
-
-    if (angular >= swingLine) {
-      this.observeSwing(frame);
+    if (this.phase === 'cooldown' || frame.t < this.cooldownUntil) {
+      this.phase = 'cooldown';
+      if (angular < quietLine && frame.t >= this.cooldownUntil) this.phase = 'idle';
       return null;
     }
 
-    if (this.tracking) {
-      const duration = frame.t - this.trackStarted;
-      this.tracking = false;
-      if (duration >= this.thresholds.minDurationMs) {
-        const gesture = this.classifySwing(duration);
-        if (gesture) {
-          this.cooldownUntil = frame.t + this.thresholds.cooldownMs;
-          this.released = false;
-          return gesture;
-        }
+    if (this.phase === 'idle') {
+      if (angular >= prepareLine) {
+        this.phase = 'preparing';
+        this.trackStarted = frame.t;
+        this.peaks = { yaw: 0, chop: 0, twist: 0, magnitude: 0 };
+        this.observe(frame);
+        if (angular >= swingLine) this.phase = 'swinging';
+        return null;
       }
+      return this.observeMovement(frame, angular, swingLine);
     }
 
-    return this.observeMovement(frame, angular, swingLine);
+    if (this.phase === 'preparing') {
+      this.observe(frame);
+      if (angular >= swingLine) {
+        this.phase = 'swinging';
+        return null;
+      }
+      if (angular < quietLine || frame.t - this.trackStarted > 600) this.phase = 'idle';
+      return null;
+    }
+
+    if (this.phase === 'swinging') {
+      this.observe(frame);
+      const duration = frame.t - this.trackStarted;
+      const pastPeak = angular < this.peaks.magnitude * PAST_PEAK;
+      const tooLong = duration >= MAX_SWING_MS;
+      if (!pastPeak && !tooLong) return null;
+      if (duration < this.thresholds.minDurationMs && !tooLong) return null;
+
+      const gesture = this.classifySwing(duration);
+      if (gesture) {
+        this.lastGesture = gesture;
+        this.lastIntensity = gesture.intensity;
+        this.cooldownUntil = frame.t + this.thresholds.cooldownMs;
+        this.phase = 'cooldown';
+        return gesture;
+      }
+      // Not a clean shot: wait for the arm to settle before re-arming.
+      this.cooldownUntil = frame.t + 120;
+      this.phase = 'cooldown';
+      return null;
+    }
+
+    this.phase = 'idle';
+    return null;
   }
 
-  private observeSwing(frame: MotionFrame): void {
-    if (!this.tracking) {
-      this.tracking = true;
-      this.trackStarted = frame.t;
-      this.peaks = { alpha: 0, beta: 0, gamma: 0, minBeta: frame.beta };
-    }
-    this.peaks.minBeta = Math.min(this.peaks.minBeta, frame.beta);
-    if (Math.abs(frame.rotation.alpha) > Math.abs(this.peaks.alpha)) this.peaks.alpha = frame.rotation.alpha;
-    if (Math.abs(frame.rotation.beta) > Math.abs(this.peaks.beta)) this.peaks.beta = frame.rotation.beta;
-    if (Math.abs(frame.rotation.gamma) > Math.abs(this.peaks.gamma)) this.peaks.gamma = frame.rotation.gamma;
+  private observe(frame: MotionFrame): void {
+    const keep = (current: number, next: number) => (Math.abs(next) > Math.abs(current) ? next : current);
+    this.peaks.yaw = keep(this.peaks.yaw, frame.rates.yaw);
+    this.peaks.chop = keep(this.peaks.chop, frame.rates.chop);
+    this.peaks.twist = keep(this.peaks.twist, frame.rates.twist);
+    this.peaks.magnitude = Math.max(this.peaks.magnitude, frame.magnitude);
   }
 
   private classifySwing(duration: number): GestureSample | null {
-    const absA = Math.abs(this.peaks.alpha);
-    const absB = Math.abs(this.peaks.beta);
-    const absG = Math.abs(this.peaks.gamma);
-    const peak = Math.max(absA, absB, absG);
-    if (peak < this.thresholds.swingDegPerSec * 0.75) return null;
-    const dominance = peak / (absA + absB + absG + 0.001);
-    const margin = clamp((peak - this.thresholds.swingDegPerSec) / this.thresholds.swingDegPerSec, 0, 1.5) / 1.5;
-    const confidence = clamp(0.35 + 0.4 * dominance + 0.25 * margin, 0, 1);
+    const yaw = this.peaks.yaw * this.handedness;
+    const absYaw = Math.abs(yaw);
+    const absChop = Math.abs(this.peaks.chop);
+    const absTwist = Math.abs(this.peaks.twist);
+    const peak = this.peaks.magnitude;
+    const swing = this.thresholds.swingDegPerSec;
+    if (peak < swing * 0.85) return null;
+
+    const dominant = Math.max(absYaw, absChop, absTwist);
+    const dominance = dominant / (absYaw + absChop + absTwist + 0.001);
+    const margin = clamp((peak - swing) / swing, 0, 1.5) / 1.5;
+    const confidence = clamp(0.4 + 0.35 * dominance + 0.25 * margin, 0, 1);
     if (confidence < this.thresholds.minConfidence) return null;
 
-    let type: GestureSample['type'] | null = null;
-    if (absB >= absG && absB >= absA && (this.peaks.minBeta < -12 || absB >= this.thresholds.smashDegPerSec)) {
+    let type: GestureSample['type'];
+    if (this.peaks.chop > 0 && absChop >= absYaw * 0.9 && absChop >= absTwist * 0.8) {
       type = 'OVERHEAD_SMASH';
-    } else if (absG >= absA && absG >= absB) {
-      type = this.peaks.gamma >= 0 ? 'FOREHAND_SWING' : 'BACKHAND_SWING';
-    } else if (absA >= absB && absA >= absG && duration <= 140 && absA >= this.thresholds.flickDegPerSec) {
+    } else if (absYaw >= absTwist * 0.75 && absYaw >= absChop * 0.6) {
+      type = yaw >= 0 ? 'FOREHAND_SWING' : 'BACKHAND_SWING';
+    } else if (absTwist >= absYaw && duration <= 260) {
       type = 'QUICK_FLICK';
+    } else if (this.peaks.chop < 0 && absChop >= absYaw) {
+      // Upward lift (underarm scoop) — a drop / push / loft.
+      type = 'QUICK_FLICK';
+    } else if (absTwist >= absYaw && absTwist >= absChop) {
+      // A long wrist roll is the player turning the racket face to aim, not a shot.
+      return null;
+    } else {
+      type = yaw >= 0 ? 'FOREHAND_SWING' : 'BACKHAND_SWING';
     }
-    if (!type) return null;
 
     return {
       type,
@@ -122,20 +195,14 @@ export class GestureRecognizer {
   }
 
   private observeMovement(frame: MotionFrame, angular: number, swingLine: number): GestureSample | null {
+    const mag = Math.hypot(frame.linear.x, frame.linear.y, frame.linear.z);
     if (angular > swingLine * 0.7) return null;
-    if (frame.t < this.moveCooldownUntil) {
-      const mag = Math.hypot(frame.linear.x, frame.linear.y, frame.linear.z);
-      if (mag < this.thresholds.movementAccel * 0.5) this.moveReleased = true;
-      return null;
-    }
-    if (!this.moveReleased) {
-      const mag = Math.hypot(frame.linear.x, frame.linear.y, frame.linear.z);
+    if (frame.t < this.moveCooldownUntil || !this.moveReleased) {
       if (mag < this.thresholds.movementAccel * 0.5) this.moveReleased = true;
       return null;
     }
 
     const { x, y, z } = frame.linear;
-    const mag = Math.hypot(x, y, z);
     const vertical = x * frame.up.x + y * frame.up.y + z * frame.up.z;
     if (mag < this.thresholds.movementAccel) {
       if (this.moveTracking) {
