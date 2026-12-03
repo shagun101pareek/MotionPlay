@@ -8,6 +8,7 @@ import { isValidRoomId, normalizeRoomId } from '@motionplay/shared';
 import { config } from './config.js';
 import { errorHandler, notFoundHandler } from './middleware/errors.js';
 import { InMemoryRoomManager } from './rooms/roomManager.js';
+import { seatsOf } from './rooms/roomTypes.js';
 import { registerSocketHandlers } from './socket/handlers.js';
 import { getLanIPv4Addresses } from './utils/network.js';
 
@@ -43,7 +44,8 @@ app.get('/rooms/:roomId', (req, res) => {
   res.json({
     exists: true,
     status: room.status,
-    controllerConnected: Boolean(room.controllerSocketId),
+    controllerConnected: Boolean(room.controllers[1].socketId || room.controllers[2].socketId),
+    controllers: seatsOf(room),
     hostConnected: Boolean(room.hostSocketId),
     gameId: room.gameId,
     mode: room.mode,

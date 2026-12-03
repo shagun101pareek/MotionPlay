@@ -6,9 +6,19 @@ import {
   DEFAULT_ROOM_TTL_MS,
   ROOM_ID_ALPHABET,
   ROOM_ID_LENGTH,
+  slotsForMode,
 } from '@motionplay/shared';
-import type { ClientRole, Difficulty, GameId, PlayMode, RoomStatus } from '@motionplay/shared';
-import type { ClaimResult, ReleaseReason, ReleaseResult, Room, RoomStore } from './roomTypes.js';
+import type { ClientRole, ControllerSlot, Difficulty, GameId, PlayMode, RoomStatus } from '@motionplay/shared';
+import type {
+  ClaimResult,
+  ControllerSeat,
+  ReleaseReason,
+  ReleaseResult,
+  Room,
+  RoomStore,
+  StampChannel,
+} from './roomTypes.js';
+import { slotOfSocket } from './roomTypes.js';
 
 const createRoomId = customAlphabet(ROOM_ID_ALPHABET, ROOM_ID_LENGTH);
 
@@ -22,9 +32,24 @@ export interface RoomManagerOptions {
   createToken?: () => string;
 }
 
+function emptySeat(): ControllerSeat {
+  return {
+    socketId: null,
+    token: null,
+    leftAt: null,
+    lastInputTimestamp: 0,
+    lastGestureTimestamp: 0,
+    lastButtonTimestamp: 0,
+  };
+}
+
 /**
  * Process-local room store. Socket handlers depend on {@link RoomStore}, so a
  * Redis implementation can replace this class without changing the event flow.
+ *
+ * Every controller seat is independent: its own socket, token, reconnect grace and
+ * input timestamps. Player 2 can never be rejected (or overwritten) because of
+ * Player 1's state, and vice versa.
  */
 export class InMemoryRoomManager implements RoomStore {
   private readonly rooms = new Map<string, Room>();
@@ -48,9 +73,10 @@ export class InMemoryRoomManager implements RoomStore {
 
   create(
     hostSocketId: string,
-    options: { gameId?: GameId; mode?: PlayMode; difficulty?: Difficulty } = {},
+    options: { gameId: GameId; mode?: PlayMode; difficulty?: Difficulty },
   ): Room | null {
     if (this.rooms.size >= this.maxRooms) return null;
+    if (!options.gameId) return null;
     const id = this.allocateId();
     if (!id) return null;
     const now = this.now();
@@ -58,20 +84,15 @@ export class InMemoryRoomManager implements RoomStore {
       id,
       hostSocketId,
       hostToken: this.createToken(),
-      controllerSocketId: null,
-      controllerToken: null,
+      hostLeftAt: null,
+      controllers: { 1: emptySeat(), 2: emptySeat() },
       status: 'waiting',
-      gameId: options.gameId ?? 'table-tennis',
+      gameId: options.gameId,
       mode: options.mode ?? 'single',
       difficulty: options.difficulty ?? 'medium',
       createdAt: now,
       lastActivityAt: now,
       expiresAt: now + this.ttlMs,
-      hostLeftAt: null,
-      controllerLeftAt: null,
-      lastInputTimestamp: 0,
-      lastGestureTimestamp: 0,
-      lastButtonTimestamp: 0,
     };
     this.rooms.set(id, room);
     return room;
@@ -94,7 +115,38 @@ export class InMemoryRoomManager implements RoomStore {
     previousAlive: boolean,
     now = this.now(),
   ): ClaimResult {
-    return this.claimSeat('host', roomId, socketId, token, previousAlive, now);
+    const room = this.live(roomId, now);
+    if ('ok' in room) return room;
+
+    if (room.hostSocketId === socketId) {
+      room.hostLeftAt = null;
+      this.touch(room, now);
+      return { ok: true, room, sessionToken: room.hostToken, replacedSocketId: null, reconnected: false, slot: null };
+    }
+    if (token && token === room.hostToken) {
+      const replacedSocketId = room.hostSocketId && room.hostSocketId !== socketId ? room.hostSocketId : null;
+      room.hostSocketId = socketId;
+      room.hostLeftAt = null;
+      this.touch(room, now);
+      return { ok: true, room, sessionToken: room.hostToken, replacedSocketId, reconnected: true, slot: null };
+    }
+    if (room.hostSocketId) {
+      return {
+        ok: false,
+        code: 'HOST_TAKEN',
+        message: previousAlive
+          ? 'This room already has a game display.'
+          : 'The game display is reconnecting. Wait a moment and try again.',
+      };
+    }
+    if (room.hostLeftAt !== null && now - room.hostLeftAt < this.hostGraceMs) {
+      return { ok: false, code: 'HOST_TAKEN', message: 'The game display is reconnecting. Wait a moment and try again.' };
+    }
+    room.hostSocketId = socketId;
+    room.hostToken = this.createToken();
+    room.hostLeftAt = null;
+    this.touch(room, now);
+    return { ok: true, room, sessionToken: room.hostToken, replacedSocketId: null, reconnected: false, slot: null };
   }
 
   claimController(
@@ -103,26 +155,91 @@ export class InMemoryRoomManager implements RoomStore {
     token: string | undefined,
     previousAlive: boolean,
     now = this.now(),
+    slot: ControllerSlot = 1,
   ): ClaimResult {
-    return this.claimSeat('controller', roomId, socketId, token, previousAlive, now);
+    const room = this.live(roomId, now);
+    if ('ok' in room) return room;
+
+    if (!slotsForMode(room.mode).includes(slot)) {
+      return {
+        ok: false,
+        code: 'ROOM_FULL',
+        message: 'This is a one-player match. Ask the laptop to start a 2-player game to join as Player 2.',
+      };
+    }
+
+    // A phone already seated in the other slot cannot take a second seat.
+    const otherSlot: ControllerSlot = slot === 1 ? 2 : 1;
+    if (room.controllers[otherSlot].socketId === socketId) {
+      return {
+        ok: false,
+        code: 'CONTROLLER_TAKEN',
+        message: `This phone is already Player ${otherSlot}.`,
+      };
+    }
+
+    const seat = room.controllers[slot];
+    if (seat.socketId === socketId) {
+      seat.leftAt = null;
+      if (!seat.token) seat.token = this.createToken();
+      this.touch(room, now);
+      return { ok: true, room, sessionToken: seat.token, replacedSocketId: null, reconnected: false, slot };
+    }
+
+    if (token && seat.token && token === seat.token) {
+      const replacedSocketId = seat.socketId && seat.socketId !== socketId ? seat.socketId : null;
+      seat.socketId = socketId;
+      seat.leftAt = null;
+      // A reloaded phone restarts its sequence/timestamp space.
+      seat.lastInputTimestamp = 0;
+      seat.lastGestureTimestamp = 0;
+      seat.lastButtonTimestamp = 0;
+      this.touch(room, now);
+      return { ok: true, room, sessionToken: seat.token, replacedSocketId, reconnected: true, slot };
+    }
+
+    if (seat.socketId) {
+      return {
+        ok: false,
+        code: 'CONTROLLER_TAKEN',
+        message: previousAlive
+          ? `Another phone is already Player ${slot}.`
+          : `Player ${slot}'s phone is reconnecting. Wait a moment and try again.`,
+      };
+    }
+    if (seat.leftAt !== null && now - seat.leftAt < this.controllerGraceMs) {
+      return {
+        ok: false,
+        code: 'CONTROLLER_TAKEN',
+        message: `Player ${slot}'s phone is reconnecting. Wait a moment and try again.`,
+      };
+    }
+
+    const sessionToken = this.createToken();
+    room.controllers[slot] = { ...emptySeat(), socketId, token: sessionToken };
+    this.touch(room, now);
+    return { ok: true, room, sessionToken, replacedSocketId: null, reconnected: false, slot };
   }
 
   release(roomId: string, role: ClientRole, socketId: string, reason: ReleaseReason, now = this.now()): ReleaseResult {
     const room = this.rooms.get(roomId);
-    if (!room) return { room: undefined, vacated: false };
-    const seatId = role === 'host' ? room.hostSocketId : room.controllerSocketId;
-    if (seatId !== socketId) return { room, vacated: false };
+    if (!room) return { room: undefined, vacated: false, slot: null };
 
     if (role === 'host') {
+      if (room.hostSocketId !== socketId) return { room, vacated: false, slot: null };
       room.hostSocketId = null;
       room.hostLeftAt = reason === 'disconnect' ? now : null;
       if (reason === 'leave') room.hostToken = this.createToken();
-    } else {
-      room.controllerSocketId = null;
-      room.controllerLeftAt = reason === 'disconnect' ? now : null;
-      if (reason === 'leave') room.controllerToken = null;
+      return { room, vacated: true, slot: null };
     }
-    return { room, vacated: true };
+
+    const slot = slotOfSocket(room, socketId);
+    if (!slot) return { room, vacated: false, slot: null };
+    const seat = room.controllers[slot];
+    seat.socketId = null;
+    seat.leftAt = reason === 'disconnect' ? now : null;
+    if (reason === 'leave') seat.token = null;
+    return { room, vacated: true, slot };
   }
 
   setStatus(roomId: string, status: RoomStatus, now = this.now()): Room | undefined {
@@ -133,28 +250,25 @@ export class InMemoryRoomManager implements RoomStore {
     return room;
   }
 
-  recordInput(roomId: string, timestamp: number, now = this.now()): boolean {
-    return this.recordStamp(roomId, 'lastInputTimestamp', timestamp, now);
+  recordInput(roomId: string, slot: ControllerSlot, timestamp: number, now = this.now()): boolean {
+    return this.recordStamp(roomId, slot, 'lastInputTimestamp', timestamp, now);
   }
 
-  recordGesture(roomId: string, timestamp: number, now = this.now()): boolean {
-    return this.recordStamp(roomId, 'lastGestureTimestamp', timestamp, now);
+  recordGesture(roomId: string, slot: ControllerSlot, timestamp: number, now = this.now()): boolean {
+    return this.recordStamp(roomId, slot, 'lastGestureTimestamp', timestamp, now);
   }
 
-  recordButton(roomId: string, timestamp: number, now = this.now()): boolean {
-    return this.recordStamp(roomId, 'lastButtonTimestamp', timestamp, now);
+  recordButton(roomId: string, slot: ControllerSlot, timestamp: number, now = this.now()): boolean {
+    return this.recordStamp(roomId, slot, 'lastButtonTimestamp', timestamp, now);
   }
 
-  private recordStamp(
-    roomId: string,
-    field: 'lastInputTimestamp' | 'lastGestureTimestamp' | 'lastButtonTimestamp',
-    timestamp: number,
-    now: number,
-  ): boolean {
+  private recordStamp(roomId: string, slot: ControllerSlot, field: StampChannel, timestamp: number, now: number): boolean {
     const room = this.rooms.get(roomId);
     if (!room || this.isExpired(room, now)) return false;
-    if (timestamp < room[field]) return false;
-    room[field] = timestamp;
+    const seat = room.controllers[slot];
+    // Per-seat ordering: two phones have unrelated clocks, so they must never share a monotonic gate.
+    if (timestamp < seat[field]) return false;
+    seat[field] = timestamp;
     this.touch(room, now);
     return true;
   }
@@ -180,104 +294,14 @@ export class InMemoryRoomManager implements RoomStore {
     return this.rooms.size;
   }
 
-  private claimSeat(
-    role: ClientRole,
-    roomId: string,
-    socketId: string,
-    token: string | undefined,
-    previousAlive: boolean,
-    now: number,
-  ): ClaimResult {
+  private live(roomId: string, now: number): Room | { ok: false; code: 'ROOM_NOT_FOUND' | 'ROOM_EXPIRED'; message: string } {
     const room = this.rooms.get(roomId);
-    if (!room) {
-      return { ok: false, code: 'ROOM_NOT_FOUND', message: 'This room does not exist.' };
-    }
+    if (!room) return { ok: false, code: 'ROOM_NOT_FOUND', message: 'This room does not exist.' };
     if (this.isExpired(room, now)) {
       this.rooms.delete(room.id);
-      return {
-        ok: false,
-        code: 'ROOM_EXPIRED',
-        message: 'This room has expired. Start a new game from the laptop.',
-      };
+      return { ok: false, code: 'ROOM_EXPIRED', message: 'This room has expired. Start a new game from the laptop.' };
     }
-
-    const currentSocketId = role === 'host' ? room.hostSocketId : room.controllerSocketId;
-    const currentToken = role === 'host' ? room.hostToken : room.controllerToken;
-    const leftAt = role === 'host' ? room.hostLeftAt : room.controllerLeftAt;
-    const graceMs = role === 'host' ? this.hostGraceMs : this.controllerGraceMs;
-    const tokenMatches = Boolean(token && currentToken && token === currentToken);
-
-    if (currentSocketId === socketId) {
-      this.clearLeftAt(room, role);
-      this.touch(room, now);
-      return {
-        ok: true,
-        room,
-        sessionToken: this.tokenFor(room, role),
-        replacedSocketId: null,
-        reconnected: false,
-      };
-    }
-
-    if (tokenMatches) {
-      const replacedSocketId = currentSocketId && currentSocketId !== socketId ? currentSocketId : null;
-      this.seat(room, role, socketId, currentToken as string);
-      this.touch(room, now);
-      return { ok: true, room, sessionToken: currentToken as string, replacedSocketId, reconnected: true };
-    }
-
-    if (currentSocketId && currentSocketId !== socketId) {
-      return {
-        ok: false,
-        code: role === 'host' ? 'HOST_TAKEN' : 'CONTROLLER_TAKEN',
-        message: previousAlive
-          ? role === 'host'
-            ? 'This room already has a game display.'
-            : 'Another phone is already controlling this room.'
-          : role === 'host'
-            ? 'The game display is reconnecting. Wait a moment and try again.'
-            : 'The previous controller is reconnecting. Wait a moment and try again.',
-      };
-    }
-
-    if (leftAt !== null && now - leftAt < graceMs) {
-      return {
-        ok: false,
-        code: role === 'host' ? 'HOST_TAKEN' : 'CONTROLLER_TAKEN',
-        message:
-          role === 'host'
-            ? 'The game display is reconnecting. Wait a moment and try again.'
-            : 'The previous controller is reconnecting. Wait a moment and try again.',
-      };
-    }
-
-    const sessionToken = role === 'host' ? this.createToken() : this.createToken();
-    this.seat(room, role, socketId, sessionToken);
-    this.touch(room, now);
-    return { ok: true, room, sessionToken, replacedSocketId: null, reconnected: false };
-  }
-
-  private seat(room: Room, role: ClientRole, socketId: string, token: string): void {
-    if (role === 'host') {
-      room.hostSocketId = socketId;
-      room.hostToken = token;
-      room.hostLeftAt = null;
-      return;
-    }
-    room.controllerSocketId = socketId;
-    room.controllerToken = token;
-    room.controllerLeftAt = null;
-  }
-
-  private clearLeftAt(room: Room, role: ClientRole): void {
-    if (role === 'host') room.hostLeftAt = null;
-    else room.controllerLeftAt = null;
-  }
-
-  private tokenFor(room: Room, role: ClientRole): string {
-    if (role === 'host') return room.hostToken;
-    if (!room.controllerToken) room.controllerToken = this.createToken();
-    return room.controllerToken;
+    return room;
   }
 
   private touch(room: Room, now: number): void {
