@@ -4,15 +4,16 @@ import { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { ClientEvents, ServerEvents, getGame } from '@motionplay/shared';
-import type { Difficulty, GameId, RoomCreatedPayload, RoomErrorPayload } from '@motionplay/shared';
+import type { Difficulty, GameId, PlayMode, RoomCreatedPayload, RoomErrorPayload } from '@motionplay/shared';
 import { PairingModal } from '@/components/lobby/PairingModal';
 import { Button } from '@/components/shared/Button';
 import { Logo } from '@/components/shared/Logo';
+import { useLanOrigin } from '@/hooks/useLanOrigin';
 import { useSessionPresence } from '@/hooks/useSessionPresence';
 import { useSocketStatus } from '@/hooks/useSocketStatus';
 import { clearHostRoom, markAutostart, writeHostRoom, type HostRoomRecord } from '@/lib/session';
 import { getSocket } from '@/lib/socket';
-import { controllerUrl, getServerBaseUrl, isLocalHostname } from '@/lib/urls';
+import { controllerUrl } from '@/lib/urls';
 import { GameArtwork } from './GameArtwork';
 
 const difficulties: Difficulty[] = ['easy', 'medium', 'hard'];
@@ -24,7 +25,7 @@ function difficultyLabel(gameId: GameId, level: Difficulty): string {
   return 'Intermediate';
 }
 
-export function GameSetup({ gameId }: { gameId: GameId }) {
+export function GameSetup({ gameId, initialMode = 'single' }: { gameId: GameId; initialMode?: PlayMode }) {
   const game = getGame(gameId);
   const router = useRouter();
   const server = useSocketStatus();
@@ -32,34 +33,13 @@ export function GameSetup({ gameId }: { gameId: GameId }) {
   const [room, setRoom] = useState<HostRoomRecord | null>(null);
   const [creating, setCreating] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [lanOrigin, setLanOrigin] = useState<string | null>(null);
-  const [link, setLink] = useState<string | null>(null);
-  const [onLocalhost, setOnLocalhost] = useState(false);
+  const [mode, setMode] = useState<PlayMode>(initialMode);
+  const { onLocalhost, lanOrigin } = useLanOrigin();
+  const [links, setLinks] = useState<Record<1 | 2, string | null>>({ 1: null, 2: null });
   const presence = useSessionPresence(room ? room.roomId : '', 'host');
 
   useEffect(() => {
-    setOnLocalhost(isLocalHostname(window.location.hostname));
-  }, []);
-
-  useEffect(() => {
-    if (!onLocalhost) return;
-    let cancelled = false;
-    void fetch(`${getServerBaseUrl()}/network`)
-      .then((response) => response.json())
-      .then((data: { addresses?: string[] }) => {
-        const address = data.addresses?.[0];
-        if (!address || cancelled) return;
-        const port = window.location.port ? `:${window.location.port}` : '';
-        setLanOrigin(`${window.location.protocol}//${address}${port}`);
-      })
-      .catch(() => undefined);
-    return () => {
-      cancelled = true;
-    };
-  }, [onLocalhost]);
-
-  useEffect(() => {
-    setLink(room ? controllerUrl(room.roomId, lanOrigin) : null);
+    setLinks(room ? { 1: controllerUrl(room.roomId, lanOrigin, 1), 2: controllerUrl(room.roomId, lanOrigin, 2) } : { 1: null, 2: null });
   }, [room, lanOrigin]);
 
   const createRoom = () => {
@@ -78,12 +58,15 @@ export function GameSetup({ gameId }: { gameId: GameId }) {
     };
     const onCreated = (payload: RoomCreatedPayload) => {
       finish();
+      // Prefer the room payload, but never lose the game the user selected on this page.
+      const resolvedGameId = payload.gameId === gameId ? payload.gameId : gameId;
       const record: HostRoomRecord = {
         roomId: payload.roomId,
         sessionToken: payload.sessionToken,
         expiresAt: payload.expiresAt,
-        gameId: payload.gameId,
-        difficulty: payload.difficulty,
+        gameId: resolvedGameId,
+        difficulty: payload.difficulty ?? difficulty,
+        mode: payload.mode ?? mode,
       };
       writeHostRoom(record);
       setRoom(record);
@@ -93,7 +76,7 @@ export function GameSetup({ gameId }: { gameId: GameId }) {
       finish();
       setError(payload.message);
     };
-    const emit = () => socket.emit(ClientEvents.CREATE_ROOM, { gameId, mode: 'single', difficulty });
+    const emit = () => socket.emit(ClientEvents.CREATE_ROOM, { gameId, mode, difficulty });
     const timer = window.setTimeout(() => {
       finish();
       setError('The game server did not respond. Start it with npm run dev and try again.');
@@ -125,7 +108,8 @@ export function GameSetup({ gameId }: { gameId: GameId }) {
   const openMatch = (autostart: boolean) => {
     if (!room) return;
     if (autostart) markAutostart(room.roomId);
-    router.push(`/game/${room.roomId}`);
+    // Encode the selected game in the URL so the match shell cannot invent another sport.
+    router.push(`/game/${room.roomId}?game=${encodeURIComponent(room.gameId)}&mode=${room.mode ?? mode}`);
   };
 
   return (
@@ -145,7 +129,30 @@ export function GameSetup({ gameId }: { gameId: GameId }) {
           <h1 className="mt-3 font-display text-5xl">{game.title}</h1>
           <p className="mt-4 text-lg leading-8 text-mist">{game.summary}</p>
           <div className="mt-6">
-            <p className="text-sm text-mist">Difficulty</p>
+            <p className="text-sm text-mist">Players</p>
+            <div className="mt-2 grid grid-cols-2 gap-2">
+              {(
+                [
+                  ['single', 'Solo vs CPU', 'One phone. Beat the computer.'],
+                  ['versus', '2 Players', 'Two phones, head to head.'],
+                ] as const
+              ).map(([value, title, hint]) => (
+                <button
+                  key={value}
+                  type="button"
+                  aria-pressed={mode === value}
+                  onClick={() => setMode(value)}
+                  className={`rounded-2xl border px-4 py-3 text-left transition ${mode === value ? 'border-transparent text-ink' : 'border-white/10 bg-navy text-foam hover:border-white/30'}`}
+                  style={mode === value ? { background: game.accent } : undefined}
+                >
+                  <span className="block font-display text-lg">{title}</span>
+                  <span className={`block text-xs ${mode === value ? 'text-ink/70' : 'text-mist'}`}>{hint}</span>
+                </button>
+              ))}
+            </div>
+          </div>
+          <div className={`mt-5 ${mode === 'versus' ? 'opacity-50' : ''}`}>
+            <p className="text-sm text-mist">CPU difficulty{mode === 'versus' ? ' (not used in 2-player)' : ''}</p>
             <div className="mt-2 flex gap-2">
               {difficulties.map((level) => (
                 <button
@@ -160,13 +167,12 @@ export function GameSetup({ gameId }: { gameId: GameId }) {
             </div>
           </div>
           <dl className="mt-6 space-y-2 text-sm text-mist">
-            <div className="flex justify-between gap-4"><dt>Mode</dt><dd className="text-foam">Single player</dd></div>
-            <div className="flex justify-between gap-4"><dt>Opponent</dt><dd className="text-foam">On this screen</dd></div>
+            <div className="flex justify-between gap-4"><dt>Mode</dt><dd className="text-foam">{mode === 'versus' ? 'Two players · one phone each' : 'Solo vs CPU'}</dd></div>
             <div className="flex justify-between gap-4"><dt>Controller</dt><dd className="text-foam">{game.control}</dd></div>
             <div className="flex justify-between gap-4"><dt>Match</dt><dd className="text-foam">{game.pointsLabel}</dd></div>
           </dl>
           <p className="mt-4 text-sm leading-6 text-mist">
-            Two-phone matches are not available. Keyboard controls remain as a fallback on the laptop.
+            No phone handy? Keyboard controls work as a fallback{mode === 'versus' ? ' — P1 on WASD + F/G/T, P2 on arrows + , . /' : ' — arrows to move, J/K/L to swing'}.
           </p>
           {onLocalhost && (
             <p className="mt-4 text-sm leading-6 text-warn">
@@ -185,8 +191,9 @@ export function GameSetup({ gameId }: { gameId: GameId }) {
         <PairingModal
           roomId={room.roomId}
           gameId={room.gameId ?? gameId}
-          link={link}
-          controllerConnected={presence.controllerConnected}
+          mode={room.mode ?? mode}
+          links={links}
+          controllers={presence.controllers}
           onStart={() => openMatch(true)}
           onPractice={() => openMatch(false)}
           onCancel={cancel}

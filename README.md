@@ -1,31 +1,44 @@
 # MotionPlay
 
-MotionPlay turns a phone into a wireless controller for a table-tennis game running in a laptop browser. The phone opens a normal web page. Nothing is installed.
+MotionPlay turns a laptop into a sports console and a phone into a wireless motion controller. Pick a game on the laptop, scan the QR code, and swing the phone like a racket or bat. Nothing is installed on the phone.
 
-The player on the laptop owns the table, the score, and the simulation. The phone only sends a normalized racket position.
+Four games, each with its own 3D venue, rules and AI:
+
+| Game | Venue | Match |
+| --- | --- | --- |
+| Badminton | Indoor arena | Rally scoring to 11, win by 2 (cap 15) |
+| Table Tennis | First-person competition hall | To 11, win by 2, serve every 2 points |
+| Tennis | Grass centre court | 15/30/40/deuce, first to 3 games |
+| Cricket | Floodlit stadium with 11 fielders | 2 overs, 3 wickets; versus swaps innings |
+
+Every game plays **Solo vs CPU** (one phone) or **2 Players** (two phones, one QR code each).
 
 ## Architecture
 
 ```text
-apps/web        Next.js lobby, Phaser table, and mobile controller
-apps/server     Express + Socket.IO room server
-packages/shared Event names, payload types, and motion math
+apps/web                    Next.js lobby, game screen (Three.js), phone controller page
+  games/engine/rally.ts     Shared badminton/tennis match engine (rules, AI, scoring)
+  games/engine/aim.ts       Shot solver: picks a landing spot and solves the launch under each game's physics
+  games/engine/three/       Shared 3D toolkit: stage, athletes, crowd, ball trail, effects
+  games/<game>/             Per-game physics, match logic and view
+  games/runtime/            One lazily loaded runtime per game
+apps/server                 Express + Socket.IO room server (two controller seats per room)
+packages/shared             Event names, payload types, catalog, constants
+packages/controller-engine  Phone motion pipeline: orientation → pose, swing detection
 ```
-
-Rooms live in memory. `InMemoryRoomManager` implements the `RoomStore` interface used by the socket handlers, so a later Redis store can replace the class without changing the event flow.
 
 ```text
-phone motion or touch
-  -> normalize to -1..1
-  -> Socket.IO CONTROLLER_INPUT
-  -> server validates, rate-limits, and relays PLAYER_INPUT
-  -> laptop writes a small input store
-  -> Phaser update loop moves the near racket
+phone sensors (60 Hz)
+  -> rotation matrix pose (no Euler wrap/gimbal glitches), One-Euro smoothing
+  -> swing recognised at its peak (forehand / backhand / smash / flick)
+  -> Socket.IO: state (volatile, unbuffered) + gestures (reliable)
+  -> server stamps each message with the sender's seat (1 or 2) and relays it
+  -> laptop routes it into that player's own input store
+  -> fixed 60 Hz simulation: contact → shot aimed at a spot in the court → physics → rules → score
+  -> HOST_FEEDBACK → server → only that player's phone vibrates (hit, point, wicket, boundary)
 ```
 
-React does not re-render on animation frames. The Phaser scene reads the input store directly and publishes score changes only when a point is scored, the rally starts, or the match pauses.
-
-The near racket is yours. Tilt or drag left and the racket moves left. The far racket is a simple opponent. First to 7 wins. Arrow keys on the laptop move the same racket when a phone is not connected.
+Seats are assigned by the server, never claimed by the phone, so Player 2's swings can never be applied to Player 1, and points are always credited to the side that earned them.
 
 ## Requirements
 
@@ -46,7 +59,9 @@ npm install
 | `npm run dev` | Builds the shared package, then runs the server and the website together |
 | `npm run build` | Production build of shared, server, and web |
 | `npm run start` | Runs the production server and website |
-| `npm run test` | Room, validation, motion, and Socket.IO session tests |
+| `npm run test` | Rules, scoring attribution, motion pipeline, rooms/seats and Socket.IO tests |
+| `npx tsx e2e/flow.e2e.ts` (in `apps/web`) | End-to-end: two phones → server → game engine → scoring → haptics, for all four games |
+| `node e2e/preview/build.mjs` (in `apps/web`) | Builds `e2e/preview/preview.html#<game>`, a standalone 3D scene preview with scripted players |
 | `npm run typecheck` | TypeScript across all packages |
 | `npm run lint` | Next.js ESLint plus TypeScript checks |
 
@@ -127,7 +142,17 @@ This repository implements the motion pipeline. It has not been verified here on
 
 ## Keyboard practice
 
-On the game screen, the arrow keys or A and D move the near racket without a phone. The phone wins while it is sending input, and the keyboard wins while a key is held. If the phone drops, the rally continues and the racket eases back to center instead of freezing.
+Every game also plays on the laptop keyboard (the phone wins while it is sending input).
+
+| | Solo | 2 Players — P1 | 2 Players — P2 |
+| --- | --- | --- | --- |
+| Move | Arrows / WASD | WASD | Arrows |
+| Forehand / backhand | J / K | F / G | , / . |
+| Smash (cricket: loft) | L | T | / |
+| Drop / flick | U | V | M |
+| Serve / bowl / start | Space | Space | Enter |
+
+P pauses, R restarts (solo).
 
 ## Deployment
 
