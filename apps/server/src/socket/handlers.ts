@@ -2,13 +2,17 @@ import type { Server, Socket } from 'socket.io';
 import { isValidRoomId, normalizeRoomId } from '@motionplay/shared';
 import type {
   ClientRole,
+  ControllerConnectedPayload,
   ControllerDisconnectedPayload,
+  ControllerFeedbackPayload,
+  ControllerSlot,
   GameLifecyclePayload,
   RoomErrorPayload,
   RoomJoinedPayload,
 } from '@motionplay/shared';
 import { InMemoryRoomManager } from '../rooms/roomManager.js';
 import type { Room, RoomStore } from '../rooms/roomTypes.js';
+import { seatsOf } from '../rooms/roomTypes.js';
 import {
   createInputGates,
   parseCreateRoom,
@@ -17,12 +21,18 @@ import {
   sanitizeControllerButton,
   sanitizeControllerGesture,
   sanitizeControllerInput,
+  sanitizeHostFeedback,
 } from '../utils/validate.js';
 import { ClientEvents, ServerEvents, roomChannel } from './events.js';
 
+/**
+ * A socket's seat. For controllers `slot` is the authoritative player identity:
+ * every relayed input is stamped with it here, never with anything the phone claims.
+ */
 interface Membership {
   roomId: string;
   role: ClientRole;
+  slot: ControllerSlot | null;
 }
 
 export interface SocketHandlerOptions {
@@ -82,18 +92,27 @@ export function registerSocketHandlers(io: Server, options: SocketHandlerOptions
     role: ClientRole,
     sessionToken: string | undefined,
     reconnected: boolean,
-  ): RoomJoinedPayload => ({
-    roomId: room.id,
-    role,
-    status: room.status,
-    controllerConnected: Boolean(room.controllerSocketId),
-    hostConnected: Boolean(room.hostSocketId),
-    reconnected,
-    sessionToken,
-    gameId: room.gameId,
-    mode: room.mode,
-    difficulty: room.difficulty,
-  });
+    slot: ControllerSlot | null,
+  ): RoomJoinedPayload => {
+    const controllers = seatsOf(room);
+    return {
+      roomId: room.id,
+      role,
+      status: room.status,
+      controllerConnected: controllers[1] || controllers[2],
+      hostConnected: Boolean(room.hostSocketId),
+      reconnected,
+      sessionToken,
+      gameId: room.gameId,
+      mode: room.mode,
+      difficulty: room.difficulty,
+      slot: slot ?? undefined,
+      controllers,
+    };
+  };
+
+  const controllerSockets = (room: Room): string[] =>
+    [room.controllers[1].socketId, room.controllers[2].socketId].filter((id): id is string => Boolean(id));
 
   const forgetRoom = (roomId: string): void => {
     for (const [socketId, member] of membership) {
@@ -106,8 +125,8 @@ export function registerSocketHandlers(io: Server, options: SocketHandlerOptions
   const closeRoom = (roomId: string, message: string): void => {
     const room = rooms.get(roomId);
     if (!room) return;
-    if (room.controllerSocketId) {
-      io.to(room.controllerSocketId).emit(ServerEvents.ROOM_ERROR, {
+    for (const socketId of controllerSockets(room)) {
+      io.to(socketId).emit(ServerEvents.ROOM_ERROR, {
         roomId,
         code: 'HOST_DISCONNECTED',
         message,
@@ -123,17 +142,19 @@ export function registerSocketHandlers(io: Server, options: SocketHandlerOptions
     io.sockets.sockets.get(socketId)?.leave(roomChannel(member.roomId));
     if (!result.vacated || !result.room) return;
 
-    if (member.role === 'controller') {
+    if (member.role === 'controller' && result.slot) {
       const payload: ControllerDisconnectedPayload = {
         roomId: member.roomId,
+        slot: result.slot,
         reason: reason === 'leave' ? 'left' : 'disconnect',
+        controllers: seatsOf(result.room),
       };
       io.to(roomChannel(member.roomId)).emit(ServerEvents.CONTROLLER_DISCONNECTED, payload);
       return;
     }
 
-    if (result.room.controllerSocketId) {
-      io.to(result.room.controllerSocketId).emit(ServerEvents.ROOM_ERROR, {
+    for (const controllerId of controllerSockets(result.room)) {
+      io.to(controllerId).emit(ServerEvents.ROOM_ERROR, {
         roomId: member.roomId,
         code: 'HOST_DISCONNECTED',
         message: 'The game display disconnected. It can reconnect to this room.',
@@ -142,6 +163,11 @@ export function registerSocketHandlers(io: Server, options: SocketHandlerOptions
   };
 
   const onConnection = (socket: Socket): void => {
+    /** Round-trip probe so phones can show real latency without acking every 60 Hz frame. */
+    socket.on(ClientEvents.PING, (_raw: unknown, ack?: unknown) => {
+      if (typeof ack === 'function') ack({ serverTime: Date.now() });
+    });
+
     socket.on(ClientEvents.CREATE_ROOM, (raw: unknown) => {
       const request = parseCreateRoom(raw);
       if (!request || !request.gameId || !request.mode || !request.difficulty) {
@@ -161,7 +187,7 @@ export function registerSocketHandlers(io: Server, options: SocketHandlerOptions
         return;
       }
 
-      membership.set(socket.id, { roomId: room.id, role: 'host' });
+      membership.set(socket.id, { roomId: room.id, role: 'host', slot: null });
       void socket.join(roomChannel(room.id));
       socket.emit(ServerEvents.ROOM_CREATED, {
         roomId: room.id,
@@ -184,19 +210,31 @@ export function registerSocketHandlers(io: Server, options: SocketHandlerOptions
         emitError(socket, { code: 'INVALID_PAYLOAD', message: 'The join request was not valid.' });
         return;
       }
+      const requestedSlot: ControllerSlot | null = parsed.role === 'controller' ? (parsed.slot ?? 1) : null;
 
       const existing = membership.get(socket.id);
-      if (existing && (existing.roomId !== parsed.roomId || existing.role !== parsed.role)) {
+      if (
+        existing &&
+        (existing.roomId !== parsed.roomId || existing.role !== parsed.role || existing.slot !== requestedSlot)
+      ) {
         if (existing.role === 'host') closeRoom(existing.roomId, 'The host left the room.');
         else vacate(socket.id, existing, 'leave');
       }
 
       const current = rooms.get(parsed.roomId);
-      const previousSocketId = parsed.role === 'host' ? current?.hostSocketId : current?.controllerSocketId;
+      const previousSocketId =
+        parsed.role === 'host' ? current?.hostSocketId : current?.controllers[requestedSlot ?? 1].socketId;
       const claim =
         parsed.role === 'host'
           ? rooms.claimHost(parsed.roomId, socket.id, parsed.sessionToken, seatAlive(previousSocketId))
-          : rooms.claimController(parsed.roomId, socket.id, parsed.sessionToken, seatAlive(previousSocketId));
+          : rooms.claimController(
+              parsed.roomId,
+              socket.id,
+              parsed.sessionToken,
+              seatAlive(previousSocketId),
+              undefined,
+              requestedSlot ?? 1,
+            );
 
       if (!claim.ok) {
         emitError(socket, { roomId: parsed.roomId, code: claim.code, message: claim.message });
@@ -220,35 +258,52 @@ export function registerSocketHandlers(io: Server, options: SocketHandlerOptions
       }
 
       cancelRelease(socket.id);
-      membership.set(socket.id, { roomId: parsed.roomId, role: parsed.role });
+      membership.set(socket.id, { roomId: parsed.roomId, role: parsed.role, slot: claim.slot });
       void socket.join(roomChannel(parsed.roomId));
 
       socket.emit(
         ServerEvents.ROOM_JOINED,
-        joinedPayload(claim.room, parsed.role, claim.sessionToken, claim.reconnected),
+        joinedPayload(claim.room, parsed.role, claim.sessionToken, claim.reconnected, claim.slot),
       );
       socket.to(roomChannel(parsed.roomId)).emit(
         ServerEvents.ROOM_JOINED,
-        joinedPayload(claim.room, parsed.role, undefined, claim.reconnected),
+        joinedPayload(claim.room, parsed.role, undefined, claim.reconnected, claim.slot),
       );
 
-      if (parsed.role === 'controller') {
-        socket.to(roomChannel(parsed.roomId)).emit(ServerEvents.CONTROLLER_CONNECTED, {
+      if (parsed.role === 'controller' && claim.slot) {
+        const payload: ControllerConnectedPayload = {
           roomId: parsed.roomId,
+          slot: claim.slot,
           connectedAt: Date.now(),
-        });
+          controllers: seatsOf(claim.room),
+        };
+        socket.to(roomChannel(parsed.roomId)).emit(ServerEvents.CONTROLLER_CONNECTED, payload);
       }
     });
+
+    /** Resolve the sender's seat, or reply with an error. Only seated controllers may send input. */
+    const seatOf = (): (Membership & { slot: ControllerSlot }) | null => {
+      const member = membership.get(socket.id);
+      if (!member || member.role !== 'controller' || !member.slot) {
+        emitError(socket, { code: 'UNAUTHORIZED', message: 'Only a joined controller can send input.' });
+        return null;
+      }
+      return member as Membership & { slot: ControllerSlot };
+    };
+
+    const rejectInvalid = (roomId: string): void => {
+      const now = Date.now();
+      if (now - (invalidPayloadAt.get(socket.id) ?? 0) <= 1_000) return;
+      invalidPayloadAt.set(socket.id, now);
+      emitError(socket, { roomId, code: 'INVALID_PAYLOAD', message: 'Controller input was rejected.' });
+    };
 
     socket.on(ClientEvents.CONTROLLER_INPUT, (raw: unknown, ack?: unknown) => {
       const reply = (body: { serverTime: number; dropped?: boolean }) => {
         if (typeof ack === 'function') ack(body);
       };
-      const member = membership.get(socket.id);
-      if (!member || member.role !== 'controller') {
-        emitError(socket, { code: 'UNAUTHORIZED', message: 'Only the controller can send input.' });
-        return;
-      }
+      const member = seatOf();
+      if (!member) return;
       if (!gates.state.allow(socket.id)) {
         reply({ serverTime: Date.now(), dropped: true });
         return;
@@ -256,23 +311,11 @@ export function registerSocketHandlers(io: Server, options: SocketHandlerOptions
 
       const parsed = sanitizeControllerInput(raw);
       if (!parsed) {
-        const now = Date.now();
-        if (now - (invalidPayloadAt.get(socket.id) ?? 0) > 1_000) {
-          invalidPayloadAt.set(socket.id, now);
-          emitError(socket, {
-            roomId: member.roomId,
-            code: 'INVALID_PAYLOAD',
-            message: 'Controller input was rejected.',
-          });
-        }
+        rejectInvalid(member.roomId);
         return;
       }
       if (parsed.roomId !== member.roomId) {
-        emitError(socket, {
-          roomId: member.roomId,
-          code: 'INVALID_ROOM',
-          message: 'Input was sent to a different room.',
-        });
+        emitError(socket, { roomId: member.roomId, code: 'INVALID_ROOM', message: 'Input was sent to a different room.' });
         return;
       }
 
@@ -289,14 +332,16 @@ export function registerSocketHandlers(io: Server, options: SocketHandlerOptions
         });
         return;
       }
-      if (!rooms.recordInput(member.roomId, parsed.state.timestamp)) {
+      if (!rooms.recordInput(member.roomId, member.slot, parsed.state.timestamp)) {
         reply({ serverTime: Date.now(), dropped: true });
         return;
       }
 
       const serverTime = Date.now();
-      socket.to(roomChannel(member.roomId)).emit(ServerEvents.CONTROLLER_INPUT, {
+      // Continuous state is volatile end-to-end: a late tilt sample is worthless, so never queue it.
+      socket.volatile.to(roomChannel(member.roomId)).emit(ServerEvents.CONTROLLER_INPUT, {
         ...parsed,
+        slot: member.slot,
         serverTime,
       });
       reply({ serverTime });
@@ -306,49 +351,46 @@ export function registerSocketHandlers(io: Server, options: SocketHandlerOptions
       kind: 'gesture' | 'button',
       raw: unknown,
       parse: (value: unknown) => { roomId: string; timestamp: number } | null,
-      record: (roomId: string, timestamp: number) => boolean,
+      record: (roomId: string, slot: ControllerSlot, timestamp: number) => boolean,
       event: typeof ServerEvents.CONTROLLER_GESTURE | typeof ServerEvents.CONTROLLER_BUTTON,
     ) => {
-      const member = membership.get(socket.id);
-      if (!member || member.role !== 'controller') {
-        emitError(socket, { code: 'UNAUTHORIZED', message: 'Only the controller can send input.' });
-        return;
-      }
+      const member = seatOf();
+      if (!member) return;
       const limiter = kind === 'gesture' ? gates.gesture : gates.button;
       if (!limiter.allow(socket.id)) return;
       const parsed = parse(raw);
       if (!parsed) {
-        const now = Date.now();
-        if (now - (invalidPayloadAt.get(socket.id) ?? 0) > 1_000) {
-          invalidPayloadAt.set(socket.id, now);
-          emitError(socket, {
-            roomId: member.roomId,
-            code: 'INVALID_PAYLOAD',
-            message: 'Controller input was rejected.',
-          });
-        }
+        rejectInvalid(member.roomId);
         return;
       }
       if (parsed.roomId !== member.roomId) {
-        emitError(socket, {
-          roomId: member.roomId,
-          code: 'INVALID_ROOM',
-          message: 'Input was sent to a different room.',
-        });
+        emitError(socket, { roomId: member.roomId, code: 'INVALID_ROOM', message: 'Input was sent to a different room.' });
         return;
       }
       const room = rooms.get(member.roomId);
       if (!room || rooms.isExpired(room)) return;
-      if (!record(member.roomId, parsed.timestamp)) return;
-      socket.to(roomChannel(member.roomId)).emit(event, { ...parsed, serverTime: Date.now() });
+      if (!record(member.roomId, member.slot, parsed.timestamp)) return;
+      socket.to(roomChannel(member.roomId)).emit(event, { ...parsed, slot: member.slot, serverTime: Date.now() });
     };
 
     socket.on(ClientEvents.CONTROLLER_GESTURE, (raw: unknown) => {
-      relayDiscrete('gesture', raw, sanitizeControllerGesture, (roomId, timestamp) => rooms.recordGesture(roomId, timestamp), ServerEvents.CONTROLLER_GESTURE);
+      relayDiscrete(
+        'gesture',
+        raw,
+        sanitizeControllerGesture,
+        (roomId, slot, timestamp) => rooms.recordGesture(roomId, slot, timestamp),
+        ServerEvents.CONTROLLER_GESTURE,
+      );
     });
 
     socket.on(ClientEvents.CONTROLLER_BUTTON, (raw: unknown) => {
-      relayDiscrete('button', raw, sanitizeControllerButton, (roomId, timestamp) => rooms.recordButton(roomId, timestamp), ServerEvents.CONTROLLER_BUTTON);
+      relayDiscrete(
+        'button',
+        raw,
+        sanitizeControllerButton,
+        (roomId, slot, timestamp) => rooms.recordButton(roomId, slot, timestamp),
+        ServerEvents.CONTROLLER_BUTTON,
+      );
     });
 
     const requireHost = (raw: unknown): string | null => {
@@ -368,6 +410,24 @@ export function registerSocketHandlers(io: Server, options: SocketHandlerOptions
       }
       return parsed.roomId;
     };
+
+    /** Host → one specific phone: haptics + flash for hits, points and turns. */
+    socket.on(ClientEvents.HOST_FEEDBACK, (raw: unknown) => {
+      const member = membership.get(socket.id);
+      if (!member || member.role !== 'host') return;
+      const parsed = sanitizeHostFeedback(raw);
+      if (!parsed || parsed.roomId !== member.roomId) return;
+      const room = rooms.get(member.roomId);
+      const target = room?.controllers[parsed.slot].socketId;
+      if (!target) return;
+      const payload: ControllerFeedbackPayload = {
+        roomId: parsed.roomId,
+        kind: parsed.kind,
+        intensity: parsed.intensity,
+        label: parsed.label,
+      };
+      io.volatile.to(target).emit(ServerEvents.CONTROLLER_FEEDBACK, payload);
+    });
 
     socket.on(ClientEvents.START_GAME, (raw: unknown) => {
       const roomId = requireHost(raw);

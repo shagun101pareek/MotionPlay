@@ -29,3 +29,127 @@ input[type='range'] {
 .scan-line {
   animation: scan 1.8s ease-in-out infinite alternate;
 }
+
+@keyframes float-soft {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-8px); }
+}
+
+@keyframes pulse-glow {
+  0%, 100% { opacity: 0.45; }
+  50% { opacity: 0.85; }
+}
+
+@keyframes tilt-phone {
+  0%, 100% { transform: rotate(-8deg) rotateX(12deg); }
+  50% { transform: rotate(8deg) rotateX(-6deg); }
+}
+
+.float-soft {
+  animation: float-soft 5.5s ease-in-out infinite;
+}
+
+.pulse-glow {
+  animation: pulse-glow 3.2s ease-in-out infinite;
+}
+
+.tilt-phone {
+  animation: tilt-phone 4.8s ease-in-out infinite;
+  transform-style: preserve-3d;
+}
+
+/* ---------- In-game HUD ---------- */
+@keyframes callout-pop {
+  0% { opacity: 0; transform: translate(-50%, -50%) scale(0.6) skewX(-8deg); letter-spacing: 0.3em; }
+  18% { opacity: 1; transform: translate(-50%, -50%) scale(1.08) skewX(-8deg); letter-spacing: 0.02em; }
+  30% { transform: translate(-50%, -50%) scale(1) skewX(-8deg); }
+  80% { opacity: 1; }
+  100% { opacity: 0; transform: translate(-50%, -62%) scale(1) skewX(-8deg); }
+}
+
+.hud-callout {
+  position: absolute;
+  left: 50%;
+  top: 42%;
+  animation: callout-pop 1.25s cubic-bezier(0.2, 0.9, 0.2, 1) forwards;
+  text-shadow: 0 6px 30px rgba(0, 0, 0, 0.55), 0 0 40px var(--callout-glow, rgba(255, 255, 255, 0.35));
+  -webkit-text-stroke: 1px rgba(0, 0, 0, 0.25);
+}
+
+@keyframes score-bump {
+  0% { transform: scale(1); }
+  30% { transform: scale(1.35); }
+  100% { transform: scale(1); }
+}
+
+.score-bump {
+  animation: score-bump 0.5s ease-out;
+}
+
+@keyframes serve-dot {
+  0%, 100% { opacity: 0.4; transform: scale(0.8); }
+  50% { opacity: 1; transform: scale(1.1); }
+}
+
+.serve-dot {
+  animation: serve-dot 1.1s ease-in-out infinite;
+}
+
+/* ---------- Interactive lobby: pointer tilt, glare, parallax, attract-mode timers ---------- */
+.tilt-card,
+.hero-stage .tilt-surface {
+  transform: perspective(1100px) rotateX(var(--rx, 0deg)) rotateY(var(--ry, 0deg));
+  transition: transform 0.35s cubic-bezier(0.2, 0.8, 0.2, 1), box-shadow 0.3s, border-color 0.3s, translate 0.3s;
+  will-change: transform;
+}
+.tilt-card[data-tilt='on'],
+.hero-stage[data-tilt='on'] .tilt-surface {
+  transition: transform 0.08s linear, box-shadow 0.3s, border-color 0.3s, translate 0.3s;
+}
+.glare {
+  opacity: 0;
+  background: radial-gradient(420px circle at var(--px, 50%) var(--py, 50%), rgba(255, 255, 255, 0.16), transparent 45%);
+  transition: opacity 0.3s;
+  mix-blend-mode: soft-light;
+}
+[data-tilt='on'] .glare,
+[data-tilt='on'] > .glare { opacity: 1; }
+.parallax-img {
+  transform: translate3d(calc(var(--tx, 0) * -14px), calc(var(--ty, 0) * -10px), 0) scale(1.06);
+  transition: transform 0.4s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+@keyframes kenburns {
+  from { scale: 1; }
+  to { scale: 1.08; }
+}
+.kenburns { animation: kenburns 9s ease-out both; }
+@keyframes progress-fill {
+  from { width: 0%; }
+  to { width: 100%; }
+}
+.progress-fill { animation: progress-fill linear both; }
+.phone-float {
+  transform: translate3d(calc(var(--tx, 0) * 18px), calc(var(--ty, 0) * 12px), 0)
+    rotateZ(calc(var(--tx, 0) * -14deg)) rotateX(calc(var(--ty, 0) * 18deg));
+  transition: transform 0.3s cubic-bezier(0.2, 0.8, 0.2, 1);
+  animation: float-y 6s ease-in-out infinite;
+}
+@keyframes float-y {
+  0%, 100% { translate: 0 0; }
+  50% { translate: 0 -8px; }
+}
+@keyframes swing-pop {
+  0% { opacity: 0; transform: translateY(10px) scale(0.85); }
+  15% { opacity: 1; transform: translateY(0) scale(1.08); }
+  30% { transform: scale(1); }
+  80% { opacity: 1; }
+  100% { opacity: 0; transform: translateY(-8px); }
+}
+.swing-pop { animation: swing-pop 1.2s cubic-bezier(0.2, 0.8, 0.2, 1) both; }
+
+@media (prefers-reduced-motion: reduce) {
+  .hud-callout { animation-duration: 0.01s; animation-fill-mode: none; opacity: 1; transform: translate(-50%, -50%); }
+  .score-bump, .serve-dot { animation: none; }
+  .tilt-card, .hero-stage .tilt-surface, .parallax-img, .phone-float { transform: none; animation: none; }
+  .kenburns, .swing-pop { animation: none; }
+}

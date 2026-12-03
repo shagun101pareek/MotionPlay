@@ -5,10 +5,12 @@ export const ROOM_ID_PATTERN = /^[2-9A-HJ-NP-Z]{8}$/;
 export const INPUT_MIN = -1;
 export const INPUT_MAX = 1;
 export const INPUT_SEND_EPSILON = 0.012;
-export const INPUT_MIN_INTERVAL_MS = 16;
+/** Server gate per socket. Slightly under one 60 Hz frame so jittered 60 Hz sends are never dropped. */
+export const INPUT_MIN_INTERVAL_MS = 12;
 export const INPUT_HEARTBEAT_MS = 400;
 export const INPUT_STALE_MS = 1200;
-export const STATE_SEND_INTERVAL_MS = 33;
+/** Phone → laptop continuous state rate (~60 Hz). Sent volatile so Wi-Fi hiccups never replay stale tilt. */
+export const STATE_SEND_INTERVAL_MS = 16;
 export const GESTURE_MIN_INTERVAL_MS = 90;
 export const BUTTON_MIN_INTERVAL_MS = 40;
 export const MAX_CONTROL_KEYS = 40;

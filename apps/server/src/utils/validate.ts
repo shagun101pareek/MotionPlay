@@ -6,7 +6,9 @@ import {
   MAX_CONTROL_KEYS,
   clamp,
   clampUnit,
+  isControllerSlot,
   isDifficulty,
+  isFeedbackKind,
   isGameId,
   isGestureSource,
   isGestureType,
@@ -20,6 +22,7 @@ import type {
   ControllerGesturePayload,
   ControllerState,
   CreateRoomPayload,
+  HostFeedbackPayload,
   JoinRoomPayload,
   RoomCommandPayload,
 } from '@motionplay/shared';
@@ -192,9 +195,10 @@ export function sanitizeControllerButton(raw: unknown, now = Date.now()): Contro
 }
 
 export function parseCreateRoom(raw: unknown): CreateRoomPayload | null {
-  if (raw == null) return { gameId: 'table-tennis', mode: 'single', difficulty: 'medium' };
-  if (!isRecord(raw)) return null;
-  const gameId = raw.gameId === undefined ? 'table-tennis' : raw.gameId;
+  // Fail closed: never silently substitute another sport when gameId is missing or unknown.
+  if (raw == null || !isRecord(raw)) return null;
+  if (raw.gameId === undefined) return null;
+  const gameId = raw.gameId;
   const mode = raw.mode === undefined ? 'single' : raw.mode;
   const difficulty = raw.difficulty === undefined ? 'medium' : raw.difficulty;
   if (!isGameId(gameId) || !isPlayMode(mode) || !isDifficulty(difficulty)) return null;
@@ -208,7 +212,22 @@ export function parseJoin(raw: unknown): JoinRoomPayload | null {
   if (raw.role !== 'host' && raw.role !== 'controller') return null;
   const sessionToken =
     typeof raw.sessionToken === 'string' && /^[a-f0-9]{16,64}$/i.test(raw.sessionToken) ? raw.sessionToken : undefined;
-  return { roomId, role: raw.role, sessionToken };
+  if (raw.role === 'host') return { roomId, role: raw.role, sessionToken };
+  // Slot comes from the QR link. Anything other than an explicit 2 is Player 1.
+  const slot = raw.slot === undefined || raw.slot === null ? 1 : raw.slot;
+  if (!isControllerSlot(slot)) return null;
+  return { roomId, role: raw.role, sessionToken, slot };
+}
+
+export function sanitizeHostFeedback(raw: unknown): HostFeedbackPayload | null {
+  if (!isRecord(raw) || keyCount(raw) > MAX_CONTROL_KEYS) return null;
+  const roomId = roomIdOf(raw);
+  if (!roomId) return null;
+  if (!isControllerSlot(raw.slot) || !isFeedbackKind(raw.kind)) return null;
+  const intensity = finite(raw.intensity ?? 0.5, 0, 1);
+  if (intensity === null) return null;
+  const label = typeof raw.label === 'string' ? raw.label.slice(0, 40) : undefined;
+  return { roomId, slot: raw.slot, kind: raw.kind, intensity, label };
 }
 
 export function parseRoomCommand(raw: unknown): RoomCommandPayload | null {

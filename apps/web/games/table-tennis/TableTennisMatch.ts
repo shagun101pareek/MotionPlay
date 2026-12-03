@@ -1,21 +1,32 @@
-import type { Difficulty } from '@motionplay/shared';
+import type { Difficulty, PlayMode } from '@motionplay/shared';
 import { clamp } from '@motionplay/shared';
-import { approach, gameBus, gameCommands, requestGameAction, type MatchPhase } from '@/lib/gameBridge';
+import {
+  approach,
+  gameBus,
+  gameCommands,
+  gameFeedback,
+  inputFor,
+  requestGameAction,
+  type GameSnapshot,
+  type MatchPhase,
+} from '@/lib/gameBridge';
+import type { Controls, HandCommand } from '../engine/controls';
 import { createOpponent, opponentStrike, trackOpponent, type OpponentAnim, type OpponentState } from './TableTennisAI';
 import { getTableAudio, type TableSound } from './TableTennisAudio';
-import { createTableInput, type TableInput } from './TableTennisController';
 import {
   TABLE,
   STRIKE_REACH,
-  canStrike,
   emptyFacts,
+  hitAssistReady,
   onBounce,
+  racketBallDistance,
   ruleDead,
   ruleNet,
   serveStrike,
   serverFor,
   stepTableTennis,
   strike,
+  sweptCanStrike,
   tossBall,
   winnerOf,
   type Ball,
@@ -24,6 +35,18 @@ import {
   type Side,
   type TableShot,
 } from './TableTennisPhysics';
+
+/**
+ * How long a swing stays armed waiting for a legal contact. Short on purpose: a swing only
+ * counts when it meets the ball, so swinging early (ball still on the far side) is an air shot.
+ */
+const PENDING_WINDOW = 0.45;
+/** A swing may start this long before the incoming ball crosses the net (covers phone latency). */
+const ARM_LEAD = 0.12;
+/** Cooldown after a successful hit (or fully expired miss). */
+const STROKE_COOLDOWN = 0.12;
+/** Gesture freshness window: a swing older than this is never applied. */
+const SWING_WINDOW_MS = 520;
 
 export interface TableFrame {
   ball: Ball;
@@ -39,17 +62,26 @@ export interface TableFrame {
   opponentHand: 'forehand' | 'backhand';
   impact: number;
   phase: MatchPhase;
+  mode: PlayMode;
 }
 
 interface PendingSwing {
   kind: TableShot;
   intensity: number;
+  angle: number;
   age: number;
 }
 
+const OTHER: Record<Side, Side> = { player: 'opponent', opponent: 'player' };
+
+/**
+ * Table tennis match: official rules (TableTennisPhysics) + two independent hands.
+ * Player 1 is always the near end. Player 2 (versus) or the CPU (solo) is the far end.
+ * Every contact records its hitter, and every ruling is judged from that hitter's facts,
+ * so a point can only go to the side that earned it.
+ */
 export class TableTennisMatch {
   readonly frame: TableFrame;
-  private readonly input: ReturnType<typeof createTableInput>;
   private readonly opponent: OpponentState;
   private ball: Ball;
   private prevBall: Ball;
@@ -61,19 +93,24 @@ export class TableTennisMatch {
   private aimX = 0;
   private angle = 0;
   private height = 0;
+  private opponentAngle = 0;
   private serveClock = 0;
   private pointClock = 0;
-  private cooldown = 0;
+  private cooldown: Record<Side, number> = { player: 0, opponent: 0 };
   private still = 0;
   private time = 0;
   private justSwung = false;
-  private pending: PendingSwing | null = null;
+  private pending: Record<Side, PendingSwing | null> = { player: null, opponent: null };
+  private rallyHits = 0;
 
-  constructor(private readonly difficulty: Difficulty) {
+  constructor(
+    private readonly difficulty: Difficulty,
+    private readonly mode: PlayMode = 'single',
+    private readonly controls: Controls | null = null,
+  ) {
     this.opponent = createOpponent();
     this.ball = tossBall('player', 0);
     this.prevBall = this.ball;
-    this.input = createTableInput();
     this.frame = {
       ball: this.ball,
       trail: [],
@@ -88,25 +125,27 @@ export class TableTennisMatch {
       opponentHand: 'forehand',
       impact: 0,
       phase: 'waiting',
+      mode,
     };
-    this.publish({
-      player: 0,
-      opponent: 0,
-      phase: 'waiting',
-      winner: null,
-      speed: 0,
-      detail: 'Ready',
-      server: 'player',
-      playerLabel: '',
-      opponentLabel: '',
-    });
+    gameBus.reset(mode);
+    this.publish({ player: 0, opponent: 0, phase: 'waiting', winner: null, speed: 0, detail: 'Ready', server: 'player', context: 'First to 11 · win by 2' });
+  }
+
+  private get versus(): boolean {
+    return this.mode === 'versus';
+  }
+
+  private label(side: Side): string {
+    if (this.versus) return side === 'player' ? 'P1' : 'P2';
+    return side === 'player' ? 'You' : 'CPU';
   }
 
   update(dt: number): void {
     this.time += dt;
     if (!this.justSwung) this.frame.strokeAge += dt;
     this.justSwung = false;
-    this.cooldown = Math.max(0, this.cooldown - dt);
+    this.cooldown.player = Math.max(0, this.cooldown.player - dt);
+    this.cooldown.opponent = Math.max(0, this.cooldown.opponent - dt);
     this.frame.impact = Math.max(0, this.frame.impact - dt * 2.6);
 
     for (const command of gameCommands.drain()) {
@@ -115,18 +154,32 @@ export class TableTennisMatch {
       if (command === 'restart') this.restart();
     }
 
-    const input = this.input.read(dt);
-    this.aimX = approach(this.aimX, clamp(input.moveX, -1, 1) * (TABLE.halfWidth - 0.05), 9.5, dt);
-    this.angle = input.racketAngle;
-    this.height = input.moveY;
-    if (input.pause) {
+    const p1 = this.controls?.read(1, dt, SWING_WINDOW_MS) ?? null;
+    const p2 = this.versus ? (this.controls?.read(2, dt, SWING_WINDOW_MS) ?? null) : null;
+    if (this.controls?.pauseRequested) {
       if (this.paused) requestGameAction('resume');
       else if (this.phase === 'playing' || this.phase === 'serve' || this.phase === 'point') requestGameAction('pause');
     }
-    if (input.restart) requestGameAction('restart');
-    if (!this.paused) this.playInput(input);
+    if (this.controls?.restartRequested) requestGameAction('restart');
+    this.controls?.endFrame();
 
-    if (!this.paused && this.phase === 'serve' && this.server === 'opponent') {
+    if (p1) {
+      this.aimX = approach(this.aimX, clamp(p1.moveX, -1, 1) * (TABLE.halfWidth - 0.05), 9.5, dt);
+      this.angle = clamp(p1.aim, -1, 1);
+      this.height = clamp(p1.moveY, -1, 1);
+    }
+    if (p2) {
+      // Player 2 faces the other way: their "right" is physics −x.
+      this.opponent.x = approach(this.opponent.x, -clamp(p2.moveX, -1, 1) * (TABLE.halfWidth - 0.05), 9.5, dt);
+      this.opponentAngle = clamp(p2.aim, -1, 1);
+    }
+
+    if (!this.paused) {
+      if (p1) this.playInput('player', p1);
+      if (p2) this.playInput('opponent', p2);
+    }
+
+    if (!this.paused && this.phase === 'serve' && this.server === 'opponent' && !this.versus) {
       this.serveClock -= dt;
       this.opponent.anim = 'forehand-prep';
       this.opponent.hand = 'forehand';
@@ -146,19 +199,27 @@ export class TableTennisMatch {
       this.frame.trail.length = 0;
     }
 
-    if (this.pending && this.phase !== 'playing') {
-      this.pending.age += dt;
-      if (this.pending.age > 0.45) this.pending = null;
+    for (const side of ['player', 'opponent'] as const) {
+      const pending = this.pending[side];
+      if (pending && this.phase !== 'playing') {
+        pending.age += dt;
+        if (pending.age > PENDING_WINDOW) this.pending[side] = null;
+      }
     }
 
     if (!this.paused && this.phase === 'playing') {
-      trackOpponent(
-        this.opponent,
-        { ball: this.ball, hitter: this.facts.hitter, bounces: this.facts.bounces, flight: this.facts.flight, difficulty: this.difficulty },
-        dt,
-      );
+      if (this.versus) this.animateHumanOpponent(dt);
+      else {
+        trackOpponent(
+          this.opponent,
+          { ball: this.ball, hitter: this.facts.hitter, bounces: this.facts.bounces, flight: this.facts.flight, difficulty: this.difficulty },
+          dt,
+        );
+      }
       this.simulate(dt);
-      this.tryPendingContact();
+      inputFor(1).setPhysicsDiag(Math.hypot(this.ball.vx, this.ball.vy, this.ball.vz), racketBallDistance(this.ball, this.aimX, 'player'));
+    } else if (this.versus) {
+      this.animateHumanOpponent(dt);
     }
 
     if (!this.paused && this.phase === 'point') {
@@ -183,40 +244,88 @@ export class TableTennisMatch {
   }
 
   dispose(): void {
-    this.input.dispose();
+    this.controls?.dispose();
   }
 
-  private playInput(input: TableInput): void {
-    if ((input.serve || input.shot) && this.phase === 'waiting') {
-      requestGameAction('start');
+  /* ---------------------------------------------------------------- input */
+
+  private playInput(side: Side, hand: HandCommand): void {
+    const shot = hand.shot;
+    if ((hand.action || shot) && this.phase === 'waiting') {
+      if (side === 'player') requestGameAction('start');
       return;
     }
-    if (this.cooldown > 0) return;
-    if (this.phase === 'serve' && this.server === 'player' && (input.serve || input.shot)) {
-      this.beginStroke(input.shot ?? 'forehand');
-      this.hitServe('player', Math.max(0.45, input.intensity || 0.6), this.angle, 0);
+    if (this.phase === 'matchover') {
+      if (side === 'player' && hand.action) requestGameAction('restart');
       return;
     }
-    if (input.shot && this.phase === 'playing') {
-      this.beginStroke(input.shot);
-      this.pending = { kind: input.shot, intensity: Math.max(0.4, input.intensity || 0.7), age: 0 };
-      if (!this.tryPendingContact()) getTableAudio().play('swish');
+    if (this.cooldown[side] > 0) return;
+    if (this.phase === 'serve' && this.server === side && (hand.action || shot)) {
+      if (side === 'player') this.beginStroke(shot ?? 'forehand');
+      else this.opponentSwing(shot ?? 'forehand');
+      const angle = side === 'player' ? this.angle : this.opponentAngle;
+      this.hitServe(side, Math.max(0.45, shot ? hand.intensity : 0.6), angle, 0);
+      return;
+    }
+    if (shot && this.phase === 'playing') {
+      if (side === 'player') this.beginStroke(shot);
+      else this.opponentSwing(shot);
+      if (!this.ballComingTo(side)) {
+        // Rules: the ball is not yours to play yet (still on the far half, or your own shot).
+        // The racket animates but the swing is an air shot and cannot touch the ball later.
+        this.pending[side] = null;
+        getTableAudio().play('swish');
+        if (side === 'player') inputFor(1).noteDiag('swing ignored: ball not on your side yet');
+        return;
+      }
+      this.pending[side] = {
+        kind: shot,
+        intensity: Math.max(0.4, hand.intensity || 0.7),
+        angle: side === 'player' ? this.angle : this.opponentAngle,
+        age: 0,
+      };
+      if (side === 'player') inputFor(1).noteDiag(`racket animation: ${shot}`);
+      if (!this.tryPendingContact(side)) getTableAudio().play('swish');
     }
   }
 
-  private tryPendingContact(): boolean {
-    if (!this.pending || this.phase !== 'playing') return false;
-    if (this.facts.hitter === 'player') return false;
+  private xOf(side: Side): number {
+    return side === 'player' ? this.aimX : this.opponent.x;
+  }
+
+  /** True when the ball is the side's to play: struck by the other side and on (or about to reach) its half. */
+  private ballComingTo(side: Side): boolean {
+    if (this.facts.hitter === side) return false;
+    const b = this.ball;
+    const toward = side === 'player' ? b.vz < 0 : b.vz > 0;
+    const onHalf = side === 'player' ? b.z <= 0 : b.z >= 0;
+    if (onHalf) return true;
+    if (!toward) return false;
+    const timeToNet = Math.abs(b.z) / Math.max(0.01, Math.abs(b.vz));
+    return timeToNet <= ARM_LEAD;
+  }
+
+  private tryPendingContact(side: Side): boolean {
+    const swing = this.pending[side];
+    if (!swing || this.phase !== 'playing') return false;
+    // Ownership: you can never hit your own shot again, and only after it bounced on your half.
+    if (this.facts.hitter === side) return false;
+    const x = this.xOf(side);
     const ready =
-      canStrike(this.ball, this.aimX, 'player', true, this.facts.bounces) ||
-      canStrike(this.prevBall, this.aimX, 'player', true, this.facts.bounces);
+      sweptCanStrike(this.prevBall, this.ball, x, side, true, this.facts.bounces) ||
+      hitAssistReady(this.ball, x, side, this.facts.bounces, swing.age);
     if (!ready) {
-      if (this.pending.age > 0.45) this.pending = null;
+      if (swing.age > PENDING_WINDOW) {
+        this.pending[side] = null;
+        this.cooldown[side] = STROKE_COOLDOWN;
+        if (side === 'player') inputFor(1).noteDiag('collision checked: miss');
+      }
       return false;
     }
-    const swing = this.pending;
-    this.pending = null;
-    this.hitReturn(swing.kind, swing.intensity);
+    this.pending[side] = null;
+    this.cooldown[side] = STROKE_COOLDOWN;
+    if (side === 'player') inputFor(1).noteDiag('collision checked: hit');
+    this.hitReturn(side, swing);
     return true;
   }
 
@@ -225,9 +334,15 @@ export class TableTennisMatch {
     while (left > 0 && this.phase === 'playing') {
       const stepDt = Math.min(1 / 120, left);
       left -= stepDt;
-      if (this.pending) {
-        this.pending.age += stepDt;
-        if (this.pending.age > 0.45) this.pending = null;
+      for (const side of ['player', 'opponent'] as const) {
+        const pending = this.pending[side];
+        if (pending) {
+          pending.age += stepDt;
+          if (pending.age > PENDING_WINDOW) {
+            this.pending[side] = null;
+            this.cooldown[side] = STROKE_COOLDOWN;
+          }
+        }
       }
       this.prevBall = this.ball;
       const step = stepTableTennis(this.ball, stepDt);
@@ -241,53 +356,70 @@ export class TableTennisMatch {
         const bounced = onBounce(this.facts, step.side);
         this.facts = bounced.facts;
         if (this.apply(bounced.ruling)) return;
-        if (this.tryPendingContact()) return;
       } else if (step.event === 'floor') {
         if (this.apply(ruleDead(this.facts))) return;
       }
       if (this.outOfPlay(this.ball) || this.resting(this.ball, stepDt)) {
         if (this.apply(ruleDead(this.facts))) return;
       }
-      if (this.tryPendingContact()) return;
-      const reply = opponentStrike(this.opponent, {
-        ball: this.ball,
-        hitter: this.facts.hitter,
-        bounces: this.facts.bounces,
-        flight: this.facts.flight,
-        difficulty: this.difficulty,
-      });
-      if (reply) {
-        this.ball = strike(this.ball, reply);
-        this.facts = emptyFacts('rally', 'opponent');
-        this.still = 0;
-        this.thump('hit', 0.48);
-        this.publish({ detail: 'Return', phase: 'playing', speed: pace(this.ball), winner: null });
+      if (this.tryPendingContact('player')) continue;
+      if (this.versus) {
+        if (this.tryPendingContact('opponent')) continue;
+      } else {
+        const reply = opponentStrike(this.opponent, {
+          ball: this.ball,
+          hitter: this.facts.hitter,
+          bounces: this.facts.bounces,
+          flight: this.facts.flight,
+          difficulty: this.difficulty,
+        });
+        if (reply) {
+          this.ball = strike(this.ball, reply);
+          this.afterContact('opponent', reply.kind, reply.intensity, 0.48);
+        }
       }
     }
   }
 
-  private hitReturn(kind: TableShot, intensity: number): void {
-    const aimError = clamp((this.ball.x - this.aimX) / STRIKE_REACH, -1, 1);
-    this.ball = strike(this.ball, {
-      kind,
-      intensity: Math.max(0.35, intensity),
-      angle: this.angle,
-      aimError,
-      height: clamp(0.45 + this.height * 0.4, 0.08, 1),
-      side: 'player',
-    });
-    this.facts = emptyFacts('rally', 'player');
+  private hitReturn(side: Side, swing: PendingSwing): void {
+    const x = this.xOf(side);
+    const aimError = clamp((this.ball.x - x) / STRIKE_REACH, -1, 1);
+    const power =
+      swing.kind === 'smash'
+        ? Math.max(0.55, swing.intensity)
+        : swing.kind === 'flick'
+          ? Math.max(0.35, swing.intensity * 0.85)
+          : Math.max(0.4, swing.intensity);
+    const height = side === 'player' ? clamp(0.45 + this.height * 0.4, 0.08, 1) : 0.5;
+    this.ball = strike(this.ball, { kind: swing.kind, intensity: power, angle: swing.angle, aimError, height, side });
+    const quality = 1 - Math.abs(aimError) * 0.85;
+    if (quality < 0.2) gameBus.callout('MISHIT');
+    else if (swing.kind === 'smash') gameBus.callout('SMASH!');
+    this.afterContact(side, swing.kind, power, side === 'player' ? 1 : 0.6);
+    if (side === 'player') inputFor(1).noteHit();
+  }
+
+  private afterContact(side: Side, kind: TableShot, intensity: number, impact: number): void {
+    this.facts = emptyFacts('rally', side);
     this.still = 0;
-    this.thump('hit', 1);
-    this.publish({ detail: shotLabel(kind), phase: 'playing', speed: pace(this.ball), winner: null });
+    this.rallyHits += 1;
+    this.thump('hit', impact);
+    gameFeedback.send(side, 'hit', clamp(0.4 + intensity * 0.5, 0, 1), shotLabel(kind));
+    this.publish({
+      detail: `${this.label(side)} · ${shotLabel(kind)}`,
+      phase: 'playing',
+      speed: pace(this.ball),
+      winner: null,
+      context: this.rallyHits >= 6 ? `Rally ${this.rallyHits}` : '',
+    });
   }
 
   private hitServe(side: Side, intensity: number, angle: number, aimError: number): void {
-    const x = side === 'player' ? this.aimX : this.opponent.x;
+    const x = this.xOf(side);
     this.ball = serveStrike(tossBall(side, x), {
       kind: 'forehand',
       intensity,
-      angle,
+      angle: side === 'player' ? angle : -angle,
       aimError,
       height: side === 'player' ? clamp(0.4 + this.height * 0.2, 0, 1) : 0.4,
       side,
@@ -295,11 +427,40 @@ export class TableTennisMatch {
     this.facts = emptyFacts('serve', side);
     this.phase = 'playing';
     this.still = 0;
-    this.pending = null;
+    this.rallyHits = 1;
+    this.pending = { player: null, opponent: null };
     this.frame.trail.length = 0;
     this.thump(side === 'player' ? 'hit' : 'serve', 0.7);
-    this.publish({ phase: 'playing', detail: 'Serve', server: side, winner: null, speed: pace(this.ball) });
+    gameFeedback.send(side, 'serve', 0.6, 'Serve');
+    this.publish({ phase: 'playing', detail: `${this.label(side)} serve`, server: side, winner: null, speed: pace(this.ball), context: '' });
   }
+
+  private opponentSwing(kind: TableShot): void {
+    this.opponent.swinging = true;
+    this.opponent.swing = 0;
+    this.opponent.hand = kind === 'backhand' ? 'backhand' : 'forehand';
+    this.opponent.anim = this.opponent.hand;
+  }
+
+  /** Versus: Player 2's body follows their phone instead of the AI. */
+  private animateHumanOpponent(dt: number): void {
+    const o = this.opponent;
+    if (o.swinging) {
+      o.swing = Math.min(1, o.swing + dt / 0.14);
+      o.anim = o.hand;
+      if (o.swing >= 1) o.swinging = false;
+      return;
+    }
+    if (o.swing > 0) {
+      o.swing = Math.max(0, o.swing - dt / 0.24);
+      o.anim = 'recover';
+      return;
+    }
+    if (this.phase === 'serve' && this.server === 'opponent') o.anim = 'forehand-prep';
+    else o.anim = this.phase === 'playing' ? (this.ball.x < o.x ? 'forehand-prep' : 'backhand-prep') : 'ready';
+  }
+
+  /* --------------------------------------------------------------- flow */
 
   private beginServe(): void {
     if (winnerOf(this.scores.player, this.scores.opponent)) return;
@@ -311,39 +472,51 @@ export class TableTennisMatch {
     this.opponent.swinging = false;
     this.opponent.live = false;
     this.opponent.anim = this.server === 'opponent' ? 'forehand-prep' : 'ready';
-    this.pending = null;
-    this.ball = tossBall(this.server, this.server === 'player' ? this.aimX : this.opponent.x);
+    this.pending = { player: null, opponent: null };
+    this.ball = tossBall(this.server, this.xOf(this.server));
     this.frame.trail.length = 0;
     const deuce = this.scores.player >= 10 && this.scores.opponent >= 10 && this.scores.player === this.scores.opponent;
-    const detail = deuce ? 'Deuce' : this.server === 'player' ? 'Your serve' : 'Opponent serve';
-    this.publish({ phase: 'serve', detail, server: this.server, winner: null });
+    const humanServes = this.server === 'player' || this.versus;
+    if (humanServes) gameFeedback.send(this.server, 'your-turn', 0.35, 'Your serve');
+    const detail = `${this.label(this.server)} to serve`;
+    this.publish({ phase: 'serve', detail, server: this.server, winner: null, context: deuce ? 'Deuce' : gamePointContext(this.scores, this.label.bind(this)) });
   }
 
   private apply(ruling: Ruling): boolean {
     if (ruling.result === 'play') return false;
     if (ruling.result === 'let') {
       getTableAudio().play('net');
+      gameBus.callout('LET');
       this.phase = 'serve';
       this.serveClock = this.server === 'opponent' ? 0.7 : 0;
-      this.pending = null;
-      this.ball = tossBall(this.server, this.server === 'player' ? this.aimX : this.opponent.x);
-      this.publish({ phase: 'serve', detail: 'Let', server: this.server, winner: null });
+      this.pending = { player: null, opponent: null };
+      this.ball = tossBall(this.server, this.xOf(this.server));
+      this.publish({ phase: 'serve', detail: 'Let · replay the serve', server: this.server, winner: null });
       return true;
     }
-    this.award(ruling.winner ?? otherWinner(this.facts.hitter), ruling.reason);
+    this.award(ruling.winner ?? OTHER[this.facts.hitter], ruling.reason);
     return true;
   }
 
   private award(winner: Side, reason: string): void {
+    const loser = OTHER[winner];
     this.scores[winner] += 1;
     this.ball.vx = 0;
     this.ball.vy = 0;
     this.ball.vz = 0;
-    this.pending = null;
+    this.pending = { player: null, opponent: null };
     this.opponent.swinging = false;
     this.opponent.swing = 1;
     this.opponent.anim = winner === 'opponent' ? 'win' : 'lose';
+    if (winner === 'player') inputFor(1).notePoint('player');
+    else inputFor(1).notePoint('opponent');
+
+    const call = reason === 'Net' ? 'NET' : reason === 'Out' ? 'OUT' : reason === 'Fault' ? 'FAULT' : this.rallyHits <= 1 && reason === 'Point' ? 'ACE!' : 'POINT';
+    gameBus.callout(call === 'POINT' ? `POINT · ${this.label(winner).toUpperCase()}` : call);
+
     const match = winnerOf(this.scores.player, this.scores.opponent);
+    gameFeedback.send(winner, match ? 'match-won' : 'point-won', match ? 1 : 0.8, reason);
+    gameFeedback.send(loser, match ? 'match-lost' : 'point-lost', 0.5, reason);
     if (match) {
       this.phase = 'matchover';
       this.publish({
@@ -351,29 +524,31 @@ export class TableTennisMatch {
         opponent: this.scores.opponent,
         phase: 'matchover',
         winner: match,
-        detail: match === 'player' ? 'You won' : 'Opponent won',
+        lastPointTo: winner,
+        detail: `${this.label(match)} won`,
+        context: '',
       });
-      getTableAudio().play(match === 'player' ? 'matchWin' : 'matchLose');
+      getTableAudio().play(match === 'player' || this.versus ? 'matchWin' : 'matchLose');
       return;
     }
     this.phase = 'point';
-    this.pointClock = 1.05;
+    this.pointClock = 1.15;
     this.publish({
       player: this.scores.player,
       opponent: this.scores.opponent,
       phase: 'point',
       winner: null,
-      detail: pointBanner(winner, reason),
+      lastPointTo: winner,
+      detail: `${reasonText(reason)} · ${this.label(winner)} point`,
     });
-    getTableAudio().play(winner === 'player' ? 'point' : 'lose');
+    getTableAudio().play(winner === 'player' || this.versus ? 'point' : 'lose');
   }
 
   private start(): void {
     if (this.phase === 'matchover') return;
     if (this.paused) {
       this.paused = false;
-      const detail = this.phase === 'serve' ? (this.server === 'player' ? 'Your serve' : 'Opponent serve') : 'Rally';
-      this.publish({ phase: this.phase, detail, winner: null });
+      this.publish({ phase: this.phase, detail: this.phase === 'serve' ? `${this.label(this.server)} to serve` : 'Rally', winner: null });
       return;
     }
     if (this.phase === 'waiting') this.beginServe();
@@ -392,8 +567,8 @@ export class TableTennisMatch {
     this.opponent.targetX = 0;
     this.opponent.live = false;
     this.aimX = 0;
-    this.pending = null;
-    this.publish({ player: 0, opponent: 0, winner: null, speed: 0, server: 'player', detail: 'Your serve' });
+    this.pending = { player: null, opponent: null };
+    this.publish({ player: 0, opponent: 0, winner: null, speed: 0, server: 'player', detail: 'Ready', lastPointTo: null, context: '' });
     getTableAudio().play('ui');
     this.beginServe();
   }
@@ -402,7 +577,6 @@ export class TableTennisMatch {
     this.frame.strokeKind = kind;
     this.frame.strokeAge = 0;
     this.justSwung = true;
-    this.cooldown = 0.18;
   }
 
   private thump(kind: TableSound, impact: number): void {
@@ -425,9 +599,9 @@ export class TableTennisMatch {
     return this.still > 0.55;
   }
 
-  private publish(partial: Parameters<typeof gameBus.publish>[0]): void {
+  private publish(partial: Partial<GameSnapshot>): void {
     this.frame.phase = this.paused ? 'paused' : this.phase;
-    gameBus.publish(partial);
+    gameBus.publish({ playerLabel: this.label('player'), opponentLabel: this.label('opponent'), mode: this.mode, ...partial });
   }
 }
 
@@ -442,14 +616,15 @@ function shotLabel(kind: TableShot): string {
   return 'Forehand';
 }
 
-function pointBanner(winner: Side, reason: string): string {
-  if (reason === 'Net') return winner === 'player' ? 'Net · You score' : 'Net · Opponent scores';
-  if (reason === 'Fault') return winner === 'player' ? 'Fault · You score' : 'Fault · Opponent scores';
-  if (reason === 'Out') return winner === 'player' ? 'Out · You score' : 'Out · Opponent scores';
-  if (reason === 'Double bounce') return winner === 'player' ? 'Double bounce · You score' : 'Double bounce · Opponent scores';
-  return winner === 'player' ? 'You score' : 'Opponent scores';
+function reasonText(reason: string): string {
+  if (reason === 'Point') return 'Winner';
+  return reason;
 }
 
-function otherWinner(hitter: Side): Side {
-  return hitter === 'player' ? 'opponent' : 'player';
+function gamePointContext(scores: Record<Side, number>, label: (side: Side) => string): string {
+  for (const side of ['player', 'opponent'] as const) {
+    const other = OTHER[side];
+    if (scores[side] >= TABLE.matchPoints - 1 && scores[side] > scores[other]) return `Match point · ${label(side)}`;
+  }
+  return '';
 }

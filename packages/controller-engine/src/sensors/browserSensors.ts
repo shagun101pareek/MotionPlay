@@ -65,9 +65,13 @@ async function ask(target: PermissionedEventTarget | undefined): Promise<'grante
   }
 }
 
+/**
+ * Each browser event becomes exactly one sample of its own kind.
+ * Orientation events carry pose only; motion events carry gyro + acceleration only.
+ * (Merging the "latest" of each used to replay one gyro reading several times, so a single
+ * swing could be counted twice or a finished swing's peak could linger.)
+ */
 export class BrowserSensorSource implements SensorSource {
-  private orientation: OrientationEventLike | null = null;
-  private motion: MotionEventLike | null = null;
   private onOrientation: Listener | null = null;
   private onMotion: Listener | null = null;
   private emit: ((sample: RawSensorSample) => void) | null = null;
@@ -94,6 +98,7 @@ export class BrowserSensorSource implements SensorSource {
     if (!this.host) return 'unsupported';
     if (!this.host.isSecureContext) return 'insecure';
     if (!this.host.orientationEvent && !this.host.motionEvent) return 'unsupported';
+    // iOS requires both prompts to come from the same user gesture, so request them together.
     const [orientation, motion] = await Promise.all([ask(this.host.orientationEvent), ask(this.host.motionEvent)]);
     if (orientation === 'denied' || motion === 'denied') return 'denied';
     if (orientation === 'missing' && motion === 'missing') return 'unsupported';
@@ -103,19 +108,40 @@ export class BrowserSensorSource implements SensorSource {
   start(onSample: (sample: RawSensorSample) => void): void {
     this.stop();
     if (!this.host) return;
+    const host = this.host;
     this.emit = onSample;
     this.onOrientation = (event) => {
       const reading = event as unknown as OrientationEventLike;
-      this.orientation = reading;
-      this.publish();
+      this.emit?.({
+        timestamp: host.now(),
+        orientation: { alpha: reading.alpha, beta: reading.beta, gamma: reading.gamma },
+        rotationRate: null,
+        acceleration: null,
+        accelerationIncludingGravity: null,
+      });
     };
     this.onMotion = (event) => {
       const reading = event as unknown as MotionEventLike;
-      this.motion = reading;
-      this.publish();
+      this.emit?.({
+        timestamp: host.now(),
+        orientation: null,
+        rotationRate: reading.rotationRate
+          ? { alpha: reading.rotationRate.alpha, beta: reading.rotationRate.beta, gamma: reading.rotationRate.gamma }
+          : null,
+        acceleration: reading.acceleration
+          ? { x: reading.acceleration.x, y: reading.acceleration.y, z: reading.acceleration.z }
+          : null,
+        accelerationIncludingGravity: reading.accelerationIncludingGravity
+          ? {
+              x: reading.accelerationIncludingGravity.x,
+              y: reading.accelerationIncludingGravity.y,
+              z: reading.accelerationIncludingGravity.z,
+            }
+          : null,
+      });
     };
-    this.host.addEventListener('deviceorientation', this.onOrientation);
-    this.host.addEventListener('devicemotion', this.onMotion);
+    host.addEventListener('deviceorientation', this.onOrientation);
+    host.addEventListener('devicemotion', this.onMotion);
   }
 
   stop(): void {
@@ -124,37 +150,6 @@ export class BrowserSensorSource implements SensorSource {
     this.onOrientation = null;
     this.onMotion = null;
     this.emit = null;
-    this.orientation = null;
-    this.motion = null;
-  }
-
-  private publish(): void {
-    if (!this.emit || !this.host) return;
-    const motion = this.motion;
-    const orientation = this.orientation;
-    this.emit({
-      timestamp: this.host.now(),
-      orientation: orientation
-        ? { alpha: orientation.alpha, beta: orientation.beta, gamma: orientation.gamma }
-        : null,
-      rotationRate: motion?.rotationRate
-        ? {
-            alpha: motion.rotationRate.alpha,
-            beta: motion.rotationRate.beta,
-            gamma: motion.rotationRate.gamma,
-          }
-        : null,
-      acceleration: motion?.acceleration
-        ? { x: motion.acceleration.x, y: motion.acceleration.y, z: motion.acceleration.z }
-        : null,
-      accelerationIncludingGravity: motion?.accelerationIncludingGravity
-        ? {
-            x: motion.accelerationIncludingGravity.x,
-            y: motion.accelerationIncludingGravity.y,
-            z: motion.accelerationIncludingGravity.z,
-          }
-        : null,
-    });
   }
 }
 

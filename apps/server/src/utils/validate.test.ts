@@ -65,8 +65,9 @@ test('buttons only accept the two controller actions', () => {
   assert.equal(sanitizeControllerButton({ roomId: 'ABCDEFGH', button: 'jump', pressed: true, sequence: 8, timestamp: NOW }, NOW), null);
 });
 
-test('parseCreateRoom defaults to table tennis and rejects an unknown game', () => {
-  assert.deepEqual(parseCreateRoom(undefined), { gameId: 'table-tennis', mode: 'single', difficulty: 'medium' });
+test('parseCreateRoom requires a catalog gameId and rejects unknown games', () => {
+  assert.equal(parseCreateRoom(undefined), null);
+  assert.equal(parseCreateRoom({}), null);
   assert.deepEqual(parseCreateRoom({ gameId: 'badminton', difficulty: 'hard' }), {
     gameId: 'badminton',
     mode: 'single',
@@ -82,7 +83,10 @@ test('parseJoin only accepts the two known roles', () => {
     roomId: 'ABCDEFGH',
     role: 'controller',
     sessionToken: undefined,
+    slot: 1,
   });
+  assert.equal(parseJoin({ roomId: 'ABCDEFGH', role: 'controller', slot: 2 })?.slot, 2);
+  assert.equal(parseJoin({ roomId: 'ABCDEFGH', role: 'controller', slot: 3 }), null);
 });
 
 test('parseRoomCommand normalizes the room id', () => {

@@ -136,3 +136,35 @@ test('the match is first to 11, win by 2, with alternating serves', () => {
   assert.equal(serverFor(10, 10), 'player');
   assert.equal(serverFor(11, 10), 'opponent');
 });
+
+test('every clean shot (any kind, racket angle, intensity) lands on the far half — scoring for the hitter', async () => {
+  const { strike: hit, stepTableTennis: step, TABLE: T } = await import('./TableTennisPhysics');
+  const kinds = ['forehand', 'backhand', 'smash', 'flick'] as const;
+  let checked = 0;
+  for (const side of ['player', 'opponent'] as const) {
+    const sign = side === 'player' ? -1 : 1;
+    for (const kind of kinds) {
+      for (const angle of [-1, -0.5, 0, 0.5, 1]) {
+        for (const intensity of [0.3, 0.7, 1]) {
+          for (const aimError of [-0.4, 0, 0.4]) {
+            let ball = hit(
+              { x: angle * 0.4, y: T.surfaceY + 0.25, z: sign * 1.1, vx: 0, vy: 0, vz: 0, spin: 0, topspin: 0 },
+              { kind, intensity, angle, aimError, height: 0.5, side },
+            );
+            let landed: string | null = null;
+            for (let i = 0; i < 400 && !landed; i += 1) {
+              const s = step(ball, 1 / 240);
+              ball = s.ball;
+              if (s.event === 'net') landed = 'net';
+              else if (s.event === 'table') landed = s.side === side ? 'own' : 'far';
+              else if (s.event === 'floor') landed = 'floor';
+            }
+            assert.equal(landed, 'far', `${side} ${kind} angle=${angle} int=${intensity} err=${aimError} → ${landed}`);
+            checked += 1;
+          }
+        }
+      }
+    }
+  }
+  assert.equal(checked, 360);
+});

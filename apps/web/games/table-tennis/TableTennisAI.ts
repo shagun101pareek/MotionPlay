@@ -71,9 +71,10 @@ export function createOpponent(): OpponentState {
 }
 
 export function tuningFor(difficulty: Difficulty): Tuning {
-  if (difficulty === 'easy') return { speed: 1.55, reaction: 0.18, error: 0.28, miss: 0.12, smash: 0.04 };
-  if (difficulty === 'hard') return { speed: 3.1, reaction: 0.04, error: 0.06, miss: 0.02, smash: 0.22 };
-  return { speed: 2.2, reaction: 0.09, error: 0.14, miss: 0.05, smash: 0.1 };
+  // Beginner: slow, error-prone, more misses. Advanced: fast reactions, tight aim, varied shots.
+  if (difficulty === 'easy') return { speed: 1.45, reaction: 0.22, error: 0.32, miss: 0.18, smash: 0.03 };
+  if (difficulty === 'hard') return { speed: 3.25, reaction: 0.035, error: 0.05, miss: 0.015, smash: 0.28 };
+  return { speed: 2.25, reaction: 0.09, error: 0.14, miss: 0.06, smash: 0.12 };
 }
 
 export function trackOpponent(state: OpponentState, ctx: AiContext, dt: number, random: () => number = Math.random): void {
@@ -132,14 +133,19 @@ export function opponentStrike(state: OpponentState, ctx: AiContext, random: () 
   if (ctx.hitter !== 'player' || ctx.bounces.opponent < 1) return null;
   if (!canStrike(ctx.ball, state.x, 'opponent', true, ctx.bounces)) return null;
 
-  // Mistakes still swing, but send a weak or wide ball instead of skipping contact entirely.
-  const missContact = state.mistake && random() < 0.35;
+  // True misses: never start a swing — the ball passes and scoring handles the point.
+  // Partial mistakes: still contact, but with a weak/wide return (never animate without a hit).
+  if (state.mistake && random() < 0.4) {
+    state.cooldown = 0.35;
+    state.mistake = false;
+    return null;
+  }
+
   state.cooldown = 0.28;
   state.swinging = true;
   state.swing = 0;
   state.hand = ctx.ball.x < state.x ? 'forehand' : 'backhand';
   state.anim = state.hand;
-  if (missContact) return null;
 
   const tuning = tuningFor(ctx.difficulty);
   const kind: TableShot =
@@ -151,9 +157,14 @@ export function opponentStrike(state: OpponentState, ctx: AiContext, random: () 
   const aimError = state.mistake
     ? (random() > 0.5 ? 1 : -1) * (0.55 + random() * 0.35)
     : clamp((ctx.ball.x - state.x) / STRIKE_REACH, -1, 1) * 0.22;
+  const intensity = state.mistake
+    ? 0.35 + random() * 0.2
+    : kind === 'smash'
+      ? 0.78
+      : 0.52 + random() * 0.28;
   return {
     kind,
-    intensity: kind === 'smash' ? 0.78 : 0.52 + random() * 0.28,
+    intensity,
     angle: (random() - 0.5) * (state.mistake ? 0.9 : 0.35),
     aimError,
     height: 0.35 + random() * 0.3,

@@ -53,14 +53,22 @@ export function createOpponent(): { object: THREE.Group; apply: (visual: Opponen
 
 function buildRig(): Rig {
   const skin = standard(0xd2a07a, 0.58);
-  const shirt = standard(0x8d939b, 0.62);
-  const jeans = standard(0x3b5f8a, 0.7);
+  // Competition kit: coloured playing shirt, black shorts, white socks.
+  const shirt = new THREE.MeshPhysicalMaterial({ color: 0x1f4fa8, roughness: 0.6, sheen: 0.6, sheenColor: new THREE.Color(0xffffff) });
+  const shorts = standard(0x15171c, 0.75);
+  const sock = standard(0xf0efe9, 0.8);
   const shoeMat = standard(0xf2f2f0, 0.42);
   const hairMat = standard(0x1a130f, 0.75);
   const object = new THREE.Group();
   const chest = new THREE.Group();
-  const torso = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.46, 0.2), shirt);
-  torso.position.y = 0.2;
+  const torsoGeo = new THREE.CapsuleGeometry(0.16, 0.26, 6, 14);
+  torsoGeo.scale(1.15, 1, 0.68);
+  const torso = new THREE.Mesh(torsoGeo, shirt);
+  torso.position.y = 0.22;
+  const collar = new THREE.Mesh(new THREE.TorusGeometry(0.055, 0.012, 6, 16), standard(0x15171c, 0.6));
+  collar.rotation.x = Math.PI / 2;
+  collar.position.y = 0.43;
+  chest.add(collar);
   torso.castShadow = true;
   const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.06, 0.1, 10), skin);
   neck.position.y = 0.45;
@@ -70,8 +78,8 @@ function buildRig(): Rig {
   const skull = new THREE.Mesh(new THREE.SphereGeometry(0.115, 20, 16), skin);
   skull.castShadow = true;
   const hair = new THREE.Mesh(new THREE.SphereGeometry(0.118, 16, 12), hairMat);
-  hair.position.set(0, 0.035, 0.02);
-  hair.scale.set(1.02, 0.62, 0.92);
+  hair.position.set(0, 0.03, 0.025);
+  hair.scale.set(1.06, 0.8, 1.02);
   const eyeMat = standard(0x1a1d24, 0.4);
   const leftEye = new THREE.Mesh(new THREE.SphereGeometry(0.012, 8, 8), eyeMat);
   leftEye.position.set(0.038, 0.02, -0.1);
@@ -97,18 +105,31 @@ function buildRig(): Rig {
   armL.add(elbowL);
   chest.add(armR, armL);
 
-  const thighL = hang(0.42, 0.055, jeans, 8);
+  const thighL = hang(0.42, 0.056, skin, 8);
+  const shortsLegL = new THREE.Mesh(new THREE.CylinderGeometry(0.085, 0.078, 0.26, 12), shorts);
+  shortsLegL.position.y = -0.11;
+  shortsLegL.castShadow = true;
+  thighL.add(shortsLegL);
   thighL.position.set(0.1, 0.92, 0);
-  const shinL = hang(0.4, 0.045, jeans, 8);
+  const shinL = hang(0.4, 0.045, skin, 8);
+  const sockL = new THREE.Mesh(new THREE.CylinderGeometry(0.043, 0.04, 0.14, 10), sock);
+  sockL.position.y = -0.33;
+  shinL.add(sockL);
   shinL.position.y = -0.42;
   const shoeL = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.05, 0.18), shoeMat);
   shoeL.position.set(0, -0.42, -0.03);
   shinL.add(shoeL);
   thighL.add(shinL);
 
-  const thighR = hang(0.42, 0.055, jeans, 8);
+  const thighR = hang(0.42, 0.056, skin, 8);
+  const shortsLegR = new THREE.Mesh(new THREE.CylinderGeometry(0.085, 0.078, 0.26, 12), shorts);
+  shortsLegR.position.y = -0.11;
+  shortsLegR.castShadow = true;
+  thighR.add(shortsLegR);
   thighR.position.set(-0.1, 0.92, 0);
-  const shinR = hang(0.4, 0.045, jeans, 8);
+  const shinR = hang(0.4, 0.045, skin, 8);
+  const sockR = sockL.clone();
+  shinR.add(sockR);
   shinR.position.y = -0.4;
   const shoeR = shoeL.clone();
   shinR.add(shoeR);

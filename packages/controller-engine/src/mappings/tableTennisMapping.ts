@@ -1,7 +1,12 @@
 import type { ControllerState, GestureSample } from '@motionplay/shared';
 import { commandFromState, type RacketCommand } from './racketCommand.js';
 
-/** The table-tennis racket stays on its line. Depth tilt is ignored. Angle and swings change the ball. */
+/**
+ * Table-tennis racket stays on the end line for lateral placement.
+ * Vertical tilt is kept so the phone can influence shot arc / racket height;
+ * it does not move the racket into the table depth.
+ */
 export function mapTableTennis(state: ControllerState, gesture: GestureSample | null): RacketCommand {
-  return commandFromState(state, gesture, false);
+  const command = commandFromState(state, gesture, true);
+  return command;
 }

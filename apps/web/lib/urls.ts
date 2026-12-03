@@ -13,10 +13,12 @@ export function isLocalHostname(hostname: string): boolean {
   return hostname === 'localhost' || hostname === '127.0.0.1' || hostname === '[::1]' || hostname === '::1';
 }
 
-export function controllerUrl(roomId: string, lanOrigin?: string | null): string {
+/** Phone link for a controller seat. Player 2's link carries `?p=2` so the server seats it separately. */
+export function controllerUrl(roomId: string, lanOrigin?: string | null, slot: 1 | 2 = 1): string {
+  const path = `/controller/${roomId}${slot === 2 ? '?p=2' : ''}`;
   const configured = process.env.NEXT_PUBLIC_PUBLIC_ORIGIN?.replace(/\/$/, '');
-  if (configured) return `${configured}/controller/${roomId}`;
-  if (typeof window === 'undefined') return `/controller/${roomId}`;
-  if (lanOrigin && isLocalHostname(window.location.hostname)) return `${lanOrigin}/controller/${roomId}`;
-  return `${window.location.origin}/controller/${roomId}`;
+  if (configured) return `${configured}${path}`;
+  if (typeof window === 'undefined') return path;
+  if (lanOrigin && isLocalHostname(window.location.hostname)) return `${lanOrigin}${path}`;
+  return `${window.location.origin}${path}`;
 }

@@ -25,7 +25,7 @@ function manager() {
 
 test('the host who creates a room can be joined by one controller', () => {
   const { rooms } = manager();
-  const room = rooms.create('host-1');
+  const room = rooms.create('host-1', { gameId: 'badminton' });
   assert.ok(room);
   const joined = rooms.claimController(room.id, 'phone-1', undefined, false);
   assert.equal(joined.ok, true);
@@ -38,7 +38,7 @@ test('the host who creates a room can be joined by one controller', () => {
 
 test('the same phone can refresh with its session token', () => {
   const { rooms } = manager();
-  const room = rooms.create('host-1');
+  const room = rooms.create('host-1', { gameId: 'badminton' });
   assert.ok(room);
   const first = rooms.claimController(room.id, 'phone-1', undefined, false);
   assert.equal(first.ok, true);
@@ -52,7 +52,7 @@ test('the same phone can refresh with its session token', () => {
 
 test('a disconnect keeps the seat briefly, and an explicit leave frees it', () => {
   const { rooms, advance } = manager();
-  const room = rooms.create('host-1');
+  const room = rooms.create('host-1', { gameId: 'badminton' });
   assert.ok(room);
   const first = rooms.claimController(room.id, 'phone-1', undefined, false);
   assert.equal(first.ok, true);
@@ -71,7 +71,7 @@ test('a disconnect keeps the seat briefly, and an explicit leave frees it', () =
 
 test('expired rooms reject scans and are removed', () => {
   const { rooms, advance } = manager();
-  const room = rooms.create('host-1');
+  const room = rooms.create('host-1', { gameId: 'badminton' });
   assert.ok(room);
   advance(1_000);
   const claim = rooms.claimController(room.id, 'phone-1', undefined, false);
@@ -83,16 +83,55 @@ test('expired rooms reject scans and are removed', () => {
 
 test('stale controller samples are ignored and fresh ones extend the room', () => {
   const { rooms, now } = manager();
-  const room = rooms.create('host-1');
+  const room = rooms.create('host-1', { gameId: 'badminton' });
   assert.ok(room);
-  assert.equal(rooms.recordInput(room.id, 50, now()), true);
-  assert.equal(rooms.recordInput(room.id, 40, now()), false);
-  assert.equal(rooms.recordInput(room.id, 60, now()), true);
+  assert.equal(rooms.recordInput(room.id, 1, 50, now()), true);
+  assert.equal(rooms.recordInput(room.id, 1, 40, now()), false);
+  assert.equal(rooms.recordInput(room.id, 1, 60, now()), true);
+});
+
+test('versus rooms seat two phones independently; single rooms refuse a second player', () => {
+  const { rooms } = manager();
+  const versus = rooms.create('host-1', { gameId: 'tennis', mode: 'versus' });
+  assert.ok(versus);
+  const p1 = rooms.claimController(versus.id, 'phone-1', undefined, false, undefined, 1);
+  const p2 = rooms.claimController(versus.id, 'phone-2', undefined, false, undefined, 2);
+  assert.equal(p1.ok, true);
+  assert.equal(p2.ok, true);
+  if (!p1.ok || !p2.ok) return;
+  assert.equal(p1.slot, 1);
+  assert.equal(p2.slot, 2);
+  assert.notEqual(p1.sessionToken, p2.sessionToken);
+  // The same phone cannot take both seats.
+  const both = rooms.claimController(versus.id, 'phone-1', undefined, true, undefined, 2);
+  assert.equal(both.ok, false);
+  // P1's token never unlocks P2's seat.
+  const stolen = rooms.claimController(versus.id, 'phone-3', p1.sessionToken, true, undefined, 2);
+  assert.equal(stolen.ok, false);
+
+  const single = rooms.create('host-2', { gameId: 'tennis', mode: 'single' });
+  assert.ok(single);
+  const extra = rooms.claimController(single.id, 'phone-9', undefined, false, undefined, 2);
+  assert.equal(extra.ok, false);
+  if (extra.ok) return;
+  assert.equal(extra.code, 'ROOM_FULL');
+});
+
+test('input ordering is tracked per seat, so a fast Player 1 never silences Player 2', () => {
+  const { rooms, now } = manager();
+  const room = rooms.create('host-1', { gameId: 'badminton', mode: 'versus' });
+  assert.ok(room);
+  assert.equal(rooms.recordInput(room.id, 1, 9_000, now()), true);
+  // Player 2's phone clock is far behind Player 1's — still accepted.
+  assert.equal(rooms.recordInput(room.id, 2, 100, now()), true);
+  assert.equal(rooms.recordGesture(room.id, 2, 120, now()), true);
+  assert.equal(rooms.recordGesture(room.id, 2, 110, now()), false);
+  assert.equal(rooms.recordGesture(room.id, 1, 50, now()), true);
 });
 
 test('an abandoned display is swept after the host grace period', () => {
   const { rooms, advance } = manager();
-  const room = rooms.create('host-1');
+  const room = rooms.create('host-1', { gameId: 'badminton' });
   assert.ok(room);
   rooms.release(room.id, 'host', 'host-1', 'disconnect');
   advance(401);
@@ -107,6 +146,16 @@ test('room creation stops at the configured capacity', () => {
     createId: () => 'ABCDEFGH',
     createToken: () => 'tokentokentokenaa',
   });
-  assert.ok(rooms.create('host-1'));
-  assert.equal(rooms.create('host-2'), null);
+  assert.ok(rooms.create('host-1', { gameId: 'badminton' }));
+  assert.equal(rooms.create('host-2', { gameId: 'badminton' }), null);
+});
+
+test('each create call stores the exact requested game id', () => {
+  const { rooms } = manager();
+  for (const gameId of ['badminton', 'table-tennis', 'tennis', 'cricket'] as const) {
+    const room = rooms.create(`host-${gameId}`, { gameId, difficulty: 'hard' });
+    assert.ok(room);
+    assert.equal(room.gameId, gameId);
+    assert.equal(room.difficulty, 'hard');
+  }
 });
