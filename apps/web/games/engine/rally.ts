@@ -15,6 +15,9 @@ import type { Controls, HandCommand, ShotKind } from './controls';
 import { aiTuning } from './difficulty';
 import type { SwingKind } from './three/athlete';
 
+/** Must match CONTACT_T in three/athlete: the stroke frame where racket meets ball. */
+const SWING_CONTACT = 0.42;
+
 export interface Ball {
   x: number;
   y: number;
@@ -147,6 +150,7 @@ export class RallyMatch {
   private aiClock = 0;
   private readonly athletes: Record<Side, AthleteState>;
   private readonly pending: Record<Side, PendingSwing | null> = { player: null, opponent: null };
+  private rallyShots = 0;
   private readonly lock: Record<Side, number> = { player: 0, opponent: 0 };
   private prediction: Prediction = { intercept: null, landing: null };
   private readonly aiPlan = { offsetX: 0, swingAt: 0.5, shot: 'forehand' as RallyShot, aimX: 0 };
@@ -399,6 +403,8 @@ export class RallyMatch {
   }
 
   private beginServe(): void {
+    this.rallyShots = 0;
+    gameBus.publish({ rally: 0 });
     if (this.winner) return;
     this.phase = 'serve';
     this.paused = false;
@@ -434,6 +440,8 @@ export class RallyMatch {
   }
 
   private serve(side: Side, intensity: number, aim: number): void {
+    this.rallyShots = 1;
+    gameBus.publish({ rally: 1 });
     const { court } = this.spec;
     const dir = side === 'player' ? 1 : -1;
     const serverX = this.serveX(side);
@@ -445,7 +453,7 @@ export class RallyMatch {
       z: court.netZ + dir * depth,
     };
     this.athletes[side].swing = this.spec.id === 'tennis' ? 'serve' : 'flick';
-    this.athletes[side].swingT = 0.3;
+    this.athletes[side].swingT = SWING_CONTACT;
     this.lastQuality = 1;
     this.launch(side, 'serve', target, this.spec.shots.serve, intensity);
     this.serving = true;
@@ -623,6 +631,8 @@ export class RallyMatch {
   }
 
   private strike(side: Side, kind: ShotKind, intensity: number, aim: number, quality: number, call: string | null): void {
+    this.rallyShots += 1;
+    gameBus.publish({ rally: this.rallyShots });
     const { court, contact } = this.spec;
     let shot: RallyShot = kind;
     // A "smash" needs a high ball. From low it becomes a lifted clear instead of a guaranteed error.
@@ -647,6 +657,16 @@ export class RallyMatch {
     }
     this.lastQuality = quality;
     this.launch(side, shot, target, profile, intensity);
+    // Sync the body to the hit: whatever moment the gesture arrived, the racket is at the contact
+    // frame of its stroke exactly when the ball leaves, then follows through.
+    const athlete = this.athletes[side];
+    athlete.swing =
+      shot === 'smash' || (shot === 'clear' && this.spec.id === 'badminton')
+        ? 'smash'
+        : shot === 'flick' || shot === 'backhand' || shot === 'forehand'
+          ? shot
+          : (athlete.swing ?? 'forehand');
+    athlete.swingT = SWING_CONTACT;
     this.serving = false;
     this.lock[side] = 0.25;
     const label = shotLabel(shot, this.spec.id);
