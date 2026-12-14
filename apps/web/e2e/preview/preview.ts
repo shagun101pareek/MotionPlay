@@ -95,7 +95,18 @@ if (gameId === 'badminton' || gameId === 'tennis') {
     const f = match!.frame;
     const cam = (view as unknown as { camera: { position: { x: number; y: number; z: number } } }).camera.position;
     const r = (n: number) => Math.round(n * 100) / 100;
-    return { phase: f.phase, ball: [r(f.ball.x), r(f.ball.y), r(f.ball.z)], cam: [r(cam.x), r(cam.y), r(cam.z)], px: r(f.playerX) };
+    const bat = (view as unknown as { racket: { position: { x: number; y: number; z: number } } }).racket.position;
+    return {
+      phase: f.phase,
+      ball: [r(f.ball.x), r(f.ball.y), r(f.ball.z)],
+      cam: [r(cam.x), r(cam.y), r(cam.z)],
+      px: r(f.playerX),
+      bat: [r(bat.x), r(bat.y), r(bat.z)],
+      contactAge: r(f.contactAge),
+      strokeAge: r(f.strokeAge),
+      armedAge: r(f.armedAge),
+      incoming: f.incoming,
+    };
   };
 } else {
   let match: CricketMatch | null = null;

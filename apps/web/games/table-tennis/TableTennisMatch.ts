@@ -47,6 +47,17 @@ const ARM_LEAD = 0.12;
 const STROKE_COOLDOWN = 0.12;
 /** Gesture freshness window: a swing older than this is never applied. */
 const SWING_WINDOW_MS = 520;
+/**
+ * Hit-stop: the rally holds for a few frames when the player's bat meets the ball, so the eye
+ * registers the contact (the bat visibly arrives on the ball) before it flies off.
+ */
+const HIT_STOP = 0.06;
+const SERVE_HIT_STOP = 0.04;
+/**
+ * Hitting zone depth (distance from the end line toward the net). An armed swing waits for the
+ * ball to arrive here rather than snatching it near the net, out of the bat's reach on screen.
+ */
+const HIT_ZONE = 0.8;
 
 export interface TableFrame {
   ball: Ball;
@@ -55,7 +66,16 @@ export interface TableFrame {
   playerY: number;
   playerAngle: number;
   strokeKind: TableShot | null;
+  /** Seconds since an air shot (swing that never met the ball) started. */
   strokeAge: number;
+  /** Seconds a swing has been armed waiting for the ball, or −1. The bat draws back meanwhile. */
+  armedAge: number;
+  /** Seconds since the player's bat last met the ball, and where (physics coordinates). */
+  contactAge: number;
+  contact: { x: number; y: number; z: number };
+  contactSeq: number;
+  /** True when the ball is the player's to play (struck by the far side, heading to the near half). */
+  incoming: boolean;
   opponentX: number;
   opponentAnim: OpponentAnim;
   opponentSwing: number;
@@ -102,6 +122,7 @@ export class TableTennisMatch {
   private justSwung = false;
   private pending: Record<Side, PendingSwing | null> = { player: null, opponent: null };
   private rallyHits = 0;
+  private hitStop = 0;
 
   constructor(
     private readonly difficulty: Difficulty,
@@ -119,6 +140,11 @@ export class TableTennisMatch {
       playerAngle: 0,
       strokeKind: null,
       strokeAge: 1,
+      armedAge: -1,
+      contactAge: 9,
+      contact: { x: 0, y: TABLE.surfaceY + 0.2, z: -TABLE.halfLength },
+      contactSeq: 0,
+      incoming: false,
       opponentX: 0,
       opponentAnim: 'ready',
       opponentSwing: 0,
@@ -147,6 +173,7 @@ export class TableTennisMatch {
     this.cooldown.player = Math.max(0, this.cooldown.player - dt);
     this.cooldown.opponent = Math.max(0, this.cooldown.opponent - dt);
     this.frame.impact = Math.max(0, this.frame.impact - dt * 2.6);
+    this.frame.contactAge += dt;
 
     for (const command of gameCommands.drain()) {
       if (command === 'start') this.start();
@@ -207,7 +234,9 @@ export class TableTennisMatch {
       }
     }
 
-    if (!this.paused && this.phase === 'playing') {
+    const frozen = this.hitStop > 0 && !this.paused;
+    if (frozen) this.hitStop = Math.max(0, this.hitStop - dt);
+    if (!this.paused && this.phase === 'playing' && !frozen) {
       if (this.versus) this.animateHumanOpponent(dt);
       else {
         trackOpponent(
@@ -227,7 +256,7 @@ export class TableTennisMatch {
       if (this.pointClock <= 0) this.beginServe();
     }
 
-    if (this.phase === 'playing') {
+    if (this.phase === 'playing' && !frozen) {
       this.frame.trail.push({ x: this.ball.x, y: this.ball.y, z: this.ball.z });
       if (this.frame.trail.length > 16) this.frame.trail.shift();
     }
@@ -241,6 +270,8 @@ export class TableTennisMatch {
     this.frame.opponentSwing = this.opponent.swing;
     this.frame.opponentHand = this.opponent.hand;
     this.frame.phase = this.paused ? 'paused' : this.phase;
+    this.frame.armedAge = this.pending.player ? this.pending.player.age : -1;
+    this.frame.incoming = this.phase === 'playing' && this.facts.hitter === 'opponent' && this.ball.vz < 0;
   }
 
   dispose(): void {
@@ -261,16 +292,16 @@ export class TableTennisMatch {
     }
     if (this.cooldown[side] > 0) return;
     if (this.phase === 'serve' && this.server === side && (hand.action || shot)) {
-      if (side === 'player') this.beginStroke(shot ?? 'forehand');
-      else this.opponentSwing(shot ?? 'forehand');
+      if (side !== 'player') this.opponentSwing(shot ?? 'forehand');
       const angle = side === 'player' ? this.angle : this.opponentAngle;
       this.hitServe(side, Math.max(0.45, shot ? hand.intensity : 0.6), angle, 0);
       return;
     }
     if (shot && this.phase === 'playing') {
-      if (side === 'player') this.beginStroke(shot);
+      if (side === 'player') this.frame.strokeKind = shot;
       else this.opponentSwing(shot);
       if (!this.ballComingTo(side)) {
+        if (side === 'player') this.beginStroke(shot);
         // Rules: the ball is not yours to play yet (still on the far half, or your own shot).
         // The racket animates but the swing is an air shot and cannot touch the ball later.
         this.pending[side] = null;
@@ -314,11 +345,15 @@ export class TableTennisMatch {
     const ready =
       sweptCanStrike(this.prevBall, this.ball, x, side, true, this.facts.bounces) ||
       hitAssistReady(this.ball, x, side, this.facts.bounces, swing.age);
+    if (ready && this.ballStillArriving(side, swing)) return false;
     if (!ready) {
       if (swing.age > PENDING_WINDOW) {
         this.pending[side] = null;
         this.cooldown[side] = STROKE_COOLDOWN;
-        if (side === 'player') inputFor(1).noteDiag('collision checked: miss');
+        if (side === 'player') {
+          this.beginStroke(swing.kind);
+          inputFor(1).noteDiag('collision checked: miss');
+        }
       }
       return false;
     }
@@ -327,6 +362,19 @@ export class TableTennisMatch {
     if (side === 'player') inputFor(1).noteDiag('collision checked: hit');
     this.hitReturn(side, swing);
     return true;
+  }
+
+  /** True while the ball is legal but still short of the hitting zone, and will reach it in time. */
+  private ballStillArriving(side: Side, swing: PendingSwing): boolean {
+    const b = this.ball;
+    const sign = side === 'player' ? -1 : 1;
+    const depth = b.z * sign; // distance past the net toward this side's end
+    if (depth >= HIT_ZONE) return false;
+    const speed = b.vz * sign;
+    if (speed < 1) return false;
+    const arrive = (HIT_ZONE - depth) / speed;
+    const fallsTooLow = b.y + b.vy * arrive - 4.9 * arrive * arrive < TABLE.surfaceY + 0.06;
+    return !fallsTooLow && arrive < PENDING_WINDOW - swing.age - 0.04;
   }
 
   private simulate(dt: number): void {
@@ -341,6 +389,7 @@ export class TableTennisMatch {
           if (pending.age > PENDING_WINDOW) {
             this.pending[side] = null;
             this.cooldown[side] = STROKE_COOLDOWN;
+            if (side === 'player') this.beginStroke(pending.kind);
           }
         }
       }
@@ -362,7 +411,11 @@ export class TableTennisMatch {
       if (this.outOfPlay(this.ball) || this.resting(this.ball, stepDt)) {
         if (this.apply(ruleDead(this.facts))) return;
       }
-      if (this.tryPendingContact('player')) continue;
+      if (this.tryPendingContact('player')) {
+        // Hit-stop: stop integrating here; the ball sits on the bat for a few frames.
+        if (this.hitStop > 0) return;
+        continue;
+      }
       if (this.versus) {
         if (this.tryPendingContact('opponent')) continue;
       } else {
@@ -392,6 +445,7 @@ export class TableTennisMatch {
           : Math.max(0.4, swing.intensity);
     const height = side === 'player' ? clamp(0.45 + this.height * 0.4, 0.08, 1) : 0.5;
     this.ball = strike(this.ball, { kind: swing.kind, intensity: power, angle: swing.angle, aimError, height, side });
+    if (side === 'player') this.markContact(swing.kind, HIT_STOP);
     const quality = 1 - Math.abs(aimError) * 0.85;
     if (quality < 0.2) gameBus.callout('MISHIT');
     else if (swing.kind === 'smash') gameBus.callout('SMASH!');
@@ -403,6 +457,7 @@ export class TableTennisMatch {
     this.facts = emptyFacts('rally', side);
     this.still = 0;
     this.rallyHits += 1;
+    gameBus.publish({ rally: this.rallyHits });
     this.thump('hit', impact);
     gameFeedback.send(side, 'hit', clamp(0.4 + intensity * 0.5, 0, 1), shotLabel(kind));
     this.publish({
@@ -410,7 +465,7 @@ export class TableTennisMatch {
       phase: 'playing',
       speed: pace(this.ball),
       winner: null,
-      context: this.rallyHits >= 6 ? `Rally ${this.rallyHits}` : '',
+      context: '',
     });
   }
 
@@ -424,10 +479,12 @@ export class TableTennisMatch {
       height: side === 'player' ? clamp(0.4 + this.height * 0.2, 0, 1) : 0.4,
       side,
     });
+    if (side === 'player') this.markContact('forehand', SERVE_HIT_STOP);
     this.facts = emptyFacts('serve', side);
     this.phase = 'playing';
     this.still = 0;
     this.rallyHits = 1;
+    gameBus.publish({ rally: 1 });
     this.pending = { player: null, opponent: null };
     this.frame.trail.length = 0;
     this.thump(side === 'player' ? 'hit' : 'serve', 0.7);
@@ -463,6 +520,7 @@ export class TableTennisMatch {
   /* --------------------------------------------------------------- flow */
 
   private beginServe(): void {
+    gameBus.publish({ rally: 0 });
     if (winnerOf(this.scores.player, this.scores.opponent)) return;
     this.server = serverFor(this.scores.player, this.scores.opponent);
     this.phase = 'serve';
@@ -571,6 +629,16 @@ export class TableTennisMatch {
     this.publish({ player: 0, opponent: 0, winner: null, speed: 0, server: 'player', detail: 'Ready', lastPointTo: null, context: '' });
     getTableAudio().play('ui');
     this.beginServe();
+  }
+
+  /** The player's bat met the ball: the view drives the stroke from this moment and point. */
+  private markContact(kind: TableShot, stop: number): void {
+    this.frame.strokeKind = kind;
+    this.frame.strokeAge = 1;
+    this.frame.contactAge = 0;
+    this.frame.contact = { x: this.ball.x, y: this.ball.y, z: this.ball.z };
+    this.frame.contactSeq += 1;
+    this.hitStop = stop;
   }
 
   private beginStroke(kind: TableShot): void {

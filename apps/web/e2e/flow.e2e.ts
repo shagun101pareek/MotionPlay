@@ -124,13 +124,6 @@ function swing(phone: Phone, roomId: string, type: GestureType, intensity = 0.8)
   });
 }
 
-function press(phone: Phone, roomId: string): void {
-  for (const pressed of [true, false]) {
-    phone.seq += 1;
-    phone.socket.emit(ClientEvents.CONTROLLER_BUTTON, { roomId, button: 'action', pressed, sequence: phone.seq, timestamp: Date.now() });
-  }
-}
-
 /** A simple "human": watches the laptop, moves toward the ball, swings when it is close. */
 function drivePhones(gameId: GameId, engine: Engine, phones: Phone[], roomId: string, now: number): void {
   const snap = gameBus.getSnapshot();
