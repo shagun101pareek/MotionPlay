@@ -3,7 +3,7 @@ import type { PlayMode } from '@motionplay/shared';
 import { Athlete } from '../engine/three/athlete';
 import { BallVisual, LandingMarker, Sparks } from '../engine/three/effects';
 import { Stage, cheerCrowd, createAdBoards, createFloodlight, createSky, createStand, paintLine, standard } from '../engine/three/stage';
-import { grassTexture, pitchTexture, roughnessNoise } from '../engine/three/textures';
+import { grassTexture, pitchTexture } from '../engine/three/textures';
 import { FIELD, type CricketAthlete, type CricketFrame } from './CricketMatch';
 import { CRICKET } from './CricketPhysics';
 
