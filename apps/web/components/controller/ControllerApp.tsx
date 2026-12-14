@@ -410,7 +410,7 @@ export function ControllerApp({ roomId, slot = 1 }: { roomId: string; slot?: Con
                   <p className="font-mono text-[10px] tracking-[0.22em] text-foam/50">STEP 2 OF 2</p>
                   <h2 className="mt-1 font-display text-2xl">Hold it like a {gameId === 'cricket' ? 'bat handle' : 'racket grip'}</h2>
                   <p className="mt-2 text-sm leading-6 text-foam/70">
-                    Screen facing you, comfortable and relaxed. This becomes "centre" — tilt away from it to move.
+                    Screen facing you, comfortable and relaxed. This becomes &ldquo;centre&rdquo; — tilt away from it to move.
                   </p>
                   <div className="mt-3 flex items-center gap-2 text-sm">
                     <span className="text-foam/60">Playing hand</span>

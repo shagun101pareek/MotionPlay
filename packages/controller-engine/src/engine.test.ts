@@ -475,3 +475,16 @@ test('an upright racket grip (beta ≈ 90°) still gives a stable stick and a fo
   }
   assert.deepEqual(shots, ['FOREHAND_SWING']);
 });
+
+test('stick curve: precise near centre, full at the edge, never reverses', async () => {
+  const { stickCurve } = await import('./MotionController.js');
+  assert.equal(stickCurve(0), 0);
+  assert.equal(stickCurve(1), 1);
+  assert.ok(stickCurve(0.2) < 0.2, 'small tilts are softened');
+  let last = -1;
+  for (let m = 0; m <= 1.0001; m += 0.01) {
+    const v = stickCurve(Math.min(1, m));
+    assert.ok(v >= last, 'monotonic');
+    last = v;
+  }
+});

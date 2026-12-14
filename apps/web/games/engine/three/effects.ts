@@ -1,5 +1,20 @@
 import * as THREE from 'three';
-import { standard } from './stage';
+import { canvasTexture, standard } from './stage';
+
+let dot: THREE.Texture | null = null;
+/** Soft round particle sprite (points are square without one). */
+function dotTexture(): THREE.Texture {
+  if (dot) return dot;
+  dot = canvasTexture(64, 64, (ctx, w, h) => {
+    const g = ctx.createRadialGradient(w / 2, h / 2, 0, w / 2, h / 2, w / 2);
+    g.addColorStop(0, 'rgba(255,255,255,1)');
+    g.addColorStop(0.35, 'rgba(255,255,255,0.6)');
+    g.addColorStop(1, 'rgba(255,255,255,0)');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, w, h);
+  });
+  return dot;
+}
 
 export type BallStyle = 'tennis' | 'cricket' | 'shuttle';
 
@@ -129,7 +144,7 @@ export class Sparks {
     geometry.setAttribute('color', new THREE.BufferAttribute(this.colors, 3));
     this.object = new THREE.Points(
       geometry,
-      new THREE.PointsMaterial({ size: 0.09, vertexColors: true, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }),
+      new THREE.PointsMaterial({ size: 0.07, map: dotTexture(), alphaTest: 0.01, vertexColors: true, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }),
     );
     this.object.frustumCulled = false;
     for (let i = 0; i < this.capacity; i += 1) {
@@ -148,7 +163,7 @@ export class Sparks {
       const phi = Math.acos(2 * Math.random() - 1);
       const s = speed * (0.4 + Math.random() * 0.6);
       p.velocity.set(Math.sin(phi) * Math.cos(theta) * s, Math.abs(Math.cos(phi)) * s, Math.sin(phi) * Math.sin(theta) * s);
-      p.max = 0.35 + Math.random() * 0.35;
+      p.max = 0.22 + Math.random() * 0.22;
       p.life = p.max;
       this.colors[index * 3] = c.r;
       this.colors[index * 3 + 1] = c.g;
@@ -183,7 +198,7 @@ export class LandingMarker {
 
   constructor(color: number) {
     this.material = new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0, depthWrite: false, side: THREE.DoubleSide });
-    this.object = new THREE.Mesh(new THREE.RingGeometry(0.22, 0.3, 36), this.material);
+    this.object = new THREE.Mesh(new THREE.RingGeometry(0.24, 0.27, 48), this.material);
     this.object.rotation.x = -Math.PI / 2;
   }
 
@@ -191,7 +206,7 @@ export class LandingMarker {
     this.strength += ((target ? 1 : 0) - this.strength) * Math.min(1, dt * 8);
     this.object.visible = this.strength > 0.02;
     if (target) this.object.position.set(target.x, groundY + 0.01, target.z);
-    this.object.scale.setScalar(1 + Math.sin(time * 8) * 0.12);
-    this.material.opacity = this.strength * 0.7;
+    this.object.scale.setScalar(1 + Math.sin(time * 5) * 0.05);
+    this.material.opacity = this.strength * 0.45;
   }
 }

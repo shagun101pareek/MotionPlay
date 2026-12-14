@@ -58,8 +58,17 @@ export class RallyView {
     else this.buildBadminton();
 
     const equipment = tennis ? 'tennis' : 'racket';
-    this.near = new Athlete({ shirt: theme.playerShirt, shorts: 0x1d2333, skin: 0xd9a37f, hair: 0x2a1c12, ring: theme.ringPlayer, equipment });
-    this.far = new Athlete({ shirt: theme.opponentShirt, shorts: 0xf2f2f2, skin: 0xa8734f, hair: 0x14100d, ring: theme.ringOpponent, equipment });
+    this.near = new Athlete({ shirt: theme.playerShirt, shorts: 0x1d2333, skin: 0xd9a37f, hair: 0x2a1c12, ring: theme.ringPlayer, equipment, shoes: 0xf4f4f2 });
+    this.far = new Athlete({
+      shirt: theme.opponentShirt,
+      shorts: 0x23262f,
+      skin: 0xa8734f,
+      hair: 0x14100d,
+      ring: theme.ringOpponent,
+      equipment,
+      shoes: 0xf4f4f2,
+      hairStyle: 'ponytail',
+    });
     this.stage.world.add(this.near.object, this.far.object);
 
     this.ball = new BallVisual(tennis ? 'tennis' : 'shuttle', tennis ? 0xe9ff6a : 0xcfd8ff);
@@ -73,8 +82,8 @@ export class RallyView {
 
   render(frame: RallyFrame, dt: number, time: number): void {
     const { near, far } = { near: frame.players.player, far: frame.players.opponent };
-    this.near.apply({ ...near, facing: 1, crouch: frame.live ? 0.55 : 0.3 }, dt, time);
-    this.far.apply({ ...far, facing: -1, crouch: frame.live ? 0.55 : 0.3 }, dt, time);
+    this.near.apply({ ...near, facing: 1, crouch: frame.live ? 0.6 : 0.32, ball: frame.ball }, dt, time);
+    this.far.apply({ ...far, facing: -1, crouch: frame.live ? 0.6 : 0.32, ball: frame.ball }, dt, time);
 
     if (frame.phase !== this.lastPhase && frame.phase === 'serve') this.ball.clearTrail();
     if (frame.phase !== this.lastPhase && (frame.phase === 'point' || frame.phase === 'matchover')) {
@@ -83,7 +92,8 @@ export class RallyView {
     this.lastPhase = frame.phase;
     this.ball.update(frame.ball, 0, frame.live, frame.heat);
     for (const impact of frame.impacts) {
-      this.sparks.burst(impact.x, impact.y, impact.z, impact.color, Math.round(14 + impact.power * 26), 2 + impact.power * 3);
+      // A small, quick puff at the racket face — enough to feel the contact without fireworks.
+      this.sparks.burst(impact.x, impact.y, impact.z, impact.color, Math.round(6 + impact.power * 12), 1.2 + impact.power * 2.2);
     }
     frame.impacts.length = 0;
     if (frame.kick > 0) {

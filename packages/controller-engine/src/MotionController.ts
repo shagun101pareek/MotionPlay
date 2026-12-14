@@ -27,6 +27,16 @@ const IDENTITY: Mat3 = [1, 0, 0, 0, 1, 0, 0, 0, 1];
 const LEAN_SPAN = 24;
 const PITCH_SPAN = 30;
 const YAW_SPAN = 40;
+/**
+ * Console-style response curve (0 = linear). Small tilts give fine, precise placement; a big lean
+ * still reaches full speed. Without it, hand tremor near centre made the player twitch.
+ */
+export const STICK_EXPO = 0.32;
+
+/** Maps 0..1 → 0..1, monotonic, with stickCurve(1) = 1. */
+export function stickCurve(m: number): number {
+  return m * (1 - STICK_EXPO) + m * m * m * STICK_EXPO;
+}
 
 const SWIPE_GESTURE: Record<SwipeDirection, GestureType> = {
   left: 'LEFT_MOVEMENT',
@@ -483,8 +493,8 @@ export class MotionController {
     const raw = clampUnit(deltaDeg / full);
     const magnitude = Math.abs(raw);
     if (magnitude <= this.deadZone) return 0;
-    // Re-scale past the dead zone so there is no jump at its edge.
-    return Math.sign(raw) * clampUnit((magnitude - this.deadZone) / (1 - this.deadZone));
+    // Re-scale past the dead zone so there is no jump at its edge, then apply the stick curve.
+    return Math.sign(raw) * stickCurve(clampUnit((magnitude - this.deadZone) / (1 - this.deadZone)));
   }
 
   private publish(timestamp: number, feedGesture: boolean): void {

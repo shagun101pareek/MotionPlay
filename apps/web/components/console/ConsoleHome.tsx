@@ -11,8 +11,8 @@ import { readHistory, type MatchRecord } from '@/lib/history';
 import { readHostRoom } from '@/lib/session';
 import { getServerBaseUrl } from '@/lib/urls';
 import { GameShot } from './GameShot';
-import { GameShowcase } from './GameShowcase';
-import { HeroStage } from './HeroStage';
+import { GamePosters } from './GamePosters';
+import { HomeHero, SportsMarquee } from './HomeHero';
 import { MotionDemo } from './MotionDemo';
 import { TiltCard } from './TiltCard';
 
@@ -50,59 +50,40 @@ export function ConsoleHome() {
       <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_20%_0%,rgba(141,123,255,0.18),transparent_42%),radial-gradient(ellipse_at_85%_10%,rgba(62,198,255,0.12),transparent_38%),linear-gradient(180deg,#0a0c14_0%,#07080d_40%,#07080d_100%)]" />
       <div className="pointer-events-none absolute inset-0 opacity-[0.035] [background-image:linear-gradient(rgba(244,241,234,0.7)_1px,transparent_1px),linear-gradient(90deg,rgba(244,241,234,0.7)_1px,transparent_1px)] [background-size:48px_48px]" />
 
-      <header className="relative z-20 mx-auto flex max-w-6xl items-center justify-between gap-4 px-6 py-5">
-        <Link href="/" aria-label="MotionPlay home">
-          <Logo />
-        </Link>
-        <nav className="hidden items-center gap-6 text-sm text-mist md:flex">
-          <a href="#top" className="hover:text-foam">Home</a>
-          <a href="#library" className="hover:text-foam">Explore Games</a>
-          <a href="#how" className="hover:text-foam">How It Works</a>
-        </nav>
-        <StatusPill live={server === 'online'}>
-          {server === 'online' ? 'Console online' : server === 'offline' ? 'Console offline' : 'Connecting'}
-        </StatusPill>
+      <header className="absolute inset-x-0 top-0 z-30">
+        <div className="mx-auto flex max-w-7xl items-center justify-between gap-4 px-6 py-5">
+          <Link href="/" aria-label="MotionPlay home" className="rounded-full bg-black/25 px-3 py-1.5 backdrop-blur">
+            <Logo />
+          </Link>
+          <nav className="hidden items-center gap-1 rounded-full border border-white/10 bg-black/30 p-1 text-sm text-foam/75 backdrop-blur-md md:flex">
+            <a href="#games" className="rounded-full px-4 py-1.5 transition hover:bg-white/10 hover:text-foam">Games</a>
+            <a href="#how" className="rounded-full px-4 py-1.5 transition hover:bg-white/10 hover:text-foam">How it works</a>
+            <a href="#pad" className="rounded-full px-4 py-1.5 transition hover:bg-white/10 hover:text-foam">Try a swing</a>
+          </nav>
+          <StatusPill live={server === 'online'}>
+            {server === 'online' ? 'Console online' : server === 'offline' ? 'Console offline' : 'Connecting'}
+          </StatusPill>
+        </div>
       </header>
 
-      <main id="top" className="relative z-10 mx-auto max-w-6xl px-6 pb-24">
-        <section className="grid items-center gap-10 pt-6 lg:grid-cols-[1.05fr_0.95fr] lg:pt-10">
-          <div className="animate-rise">
-            <p className="font-mono text-[11px] tracking-[0.28em] text-signal">YOUR PHONE. YOUR MOVEMENT. YOUR GAME.</p>
-            <h1 className="mt-4 max-w-xl font-display text-5xl font-semibold leading-[0.94] sm:text-7xl">
-              Play Beyond the Screen.
-            </h1>
-            <p className="mt-6 max-w-lg text-lg leading-8 text-mist">
-              Turn your smartphone into a motion-powered controller and experience sports games in an entirely new way.
-            </p>
-            <div className="mt-8 flex flex-wrap gap-3">
-              <a href="#library" className="rounded-full bg-accent px-6 py-3 text-sm font-semibold text-white shadow-glow transition hover:brightness-110">
-                Explore Games
-              </a>
-              <a href="#how" className="rounded-full border border-white/15 bg-white/5 px-6 py-3 text-sm font-semibold backdrop-blur transition hover:border-signal/40 hover:text-signal">
-                How It Works
-              </a>
-            </div>
-          </div>
+      <HomeHero games={playable} />
+      <SportsMarquee />
 
-          <div className="relative animate-rise">
-            <HeroStage games={playable} />
-          </div>
-        </section>
-
-        <GameShowcase games={playable} />
+      <main id="top" className="relative z-10 mx-auto max-w-7xl px-6 pb-24 pt-20">
+        <GamePosters games={playable} />
 
         <section id="library" className="mt-24 scroll-mt-24">
           <div className="flex flex-wrap items-end justify-between gap-4">
             <div>
-              <p className="font-mono text-[11px] tracking-[0.22em] text-signal">LIBRARY</p>
-              <h2 className="mt-2 font-display text-3xl sm:text-4xl">Sports game console</h2>
+              <p className="font-mono text-[11px] tracking-[0.22em] text-warn">NEXT ON COURT</p>
+              <h2 className="mt-2 font-display text-3xl font-semibold sm:text-4xl">More arenas are coming</h2>
             </div>
             <p className="max-w-sm text-sm leading-6 text-mist">
-              Four fully playable sports, solo or head-to-head with two phones. More racket titles on the way.
+              The same phone controller, new rules and new venues. These are in development.
             </p>
           </div>
           <div className="mt-8 grid gap-5 sm:grid-cols-2 lg:grid-cols-4">
-            {GAME_CATALOG.map((game, index) => {
+            {GAME_CATALOG.filter((game) => game.status !== 'playable').map((game, index) => {
               const playableCard = game.status === 'playable';
               const body = (
                 <>
@@ -156,45 +137,49 @@ export function ConsoleHome() {
           </div>
         </section>
 
-        <section id="how" className="mt-24 scroll-mt-24 grid gap-10 lg:grid-cols-[0.95fr_1.05fr]">
-          <div>
-            <p className="font-mono text-[11px] tracking-[0.22em] text-accent">SETUP</p>
-            <h2 className="mt-2 font-display text-3xl sm:text-4xl">How it works</h2>
-            <ol className="mt-8 space-y-6">
-              {steps.map((step) => (
-                <li key={step.n} className="grid grid-cols-[auto_1fr] gap-4">
-                  <span className="font-mono text-xs tracking-[0.16em] text-signal">{step.n}</span>
-                  <span>
-                    <span className="block font-medium">{step.title}</span>
-                    <span className="mt-1 block text-sm leading-6 text-mist">{step.body}</span>
-                  </span>
-                </li>
-              ))}
-            </ol>
-          </div>
-          <div className="self-start rounded-[28px] border border-white/10 bg-gradient-to-br from-navy to-panel px-6 py-7">
-            <p className="font-mono text-[11px] tracking-[0.2em] text-signal">SESSION</p>
-            <h3 className="mt-2 font-display text-2xl">
-              {liveRoom ? 'A session is still open' : 'Ready when you are'}
-            </h3>
-            <p className="mt-3 text-sm leading-6 text-mist">
-              {liveRoom
-                ? `Room ${liveRoom} is still on this browser. Return to keep playing, or start a new title from the library.`
-                : 'Create a session from any playable game. The QR code pairs your phone as the motion controller.'}
-            </p>
-            {liveRoom && (
-              <Link href={`/game/${liveRoom}`} className="mt-5 inline-flex rounded-full bg-accent px-5 py-3 text-sm font-semibold text-white">
+        <section id="how" className="mt-28 scroll-mt-24">
+          <p className="font-mono text-[11px] tracking-[0.24em] text-accent">SETUP IN 30 SECONDS</p>
+          <h2 className="mt-3 font-display text-5xl font-bold tracking-tight sm:text-6xl">
+            Laptop is the arena.
+            <br />
+            <span className="hero-gradient-text">Phone is the racket.</span>
+          </h2>
+          <ol className="relative mt-12 grid gap-4 md:grid-cols-4">
+            <span className="steps-line pointer-events-none absolute left-0 right-0 top-[38px] hidden h-px md:block" aria-hidden />
+            {steps.map((step, i) => (
+              <li
+                key={step.n}
+                className="step-card group relative rounded-[24px] border border-white/10 bg-white/[0.03] p-6 backdrop-blur transition duration-500 hover:-translate-y-1.5 hover:border-accent/50 hover:bg-white/[0.06]"
+                style={{ animationDelay: `${i * 120}ms` }}
+              >
+                <span className="relative z-10 flex h-12 w-12 items-center justify-center rounded-2xl border border-accent/40 bg-ink font-display text-lg font-bold text-accent shadow-[0_0_24px_-4px_rgba(141,123,255,0.7)] transition group-hover:scale-110">
+                  {step.n}
+                </span>
+                <h3 className="mt-6 font-display text-xl font-semibold">{step.title}</h3>
+                <p className="mt-2 text-sm leading-6 text-mist">{step.body}</p>
+              </li>
+            ))}
+          </ol>
+          {liveRoom && (
+            <div className="mt-8 flex flex-wrap items-center justify-between gap-4 rounded-[24px] border border-accent/30 bg-[linear-gradient(90deg,rgba(141,123,255,0.18),rgba(62,198,255,0.08))] px-6 py-5">
+              <div>
+                <p className="font-mono text-[11px] tracking-[0.2em] text-signal">SESSION STILL OPEN</p>
+                <p className="mt-1 text-sm text-foam/85">Room {liveRoom} is still running on this browser.</p>
+              </div>
+              <Link href={`/game/${liveRoom}`} className="rounded-full bg-accent px-6 py-3 text-sm font-semibold text-white shadow-glow transition hover:brightness-110">
                 Return to match
               </Link>
-            )}
-          </div>
+            </div>
+          )}
         </section>
 
-        <section className="mt-24">
+        <section id="pad" className="mt-28 scroll-mt-24">
           <div className="flex flex-wrap items-end justify-between gap-4">
             <div>
-              <p className="font-mono text-[11px] tracking-[0.22em] text-signal">CONTROLLER</p>
-              <h2 className="mt-2 font-display text-3xl sm:text-4xl">Phone becomes the pad</h2>
+              <p className="font-mono text-[11px] tracking-[0.24em] text-signal">TRY IT RIGHT HERE</p>
+              <h2 className="mt-3 font-display text-5xl font-bold tracking-tight sm:text-6xl">
+                Feel the <span className="hero-gradient-text">swing.</span>
+              </h2>
               <p className="mt-2 max-w-md text-sm leading-6 text-mist">Try it here: move over the pad, then flick fast — it reads your swing the way the phone does.</p>
             </div>
           </div>
@@ -222,7 +207,7 @@ export function ConsoleHome() {
       </main>
 
       <footer className="relative z-10 border-t border-white/10 bg-navy/40">
-        <div className="mx-auto flex max-w-6xl flex-col gap-8 px-6 py-10 sm:flex-row sm:items-start sm:justify-between">
+        <div className="mx-auto flex max-w-7xl flex-col gap-8 px-6 py-10 sm:flex-row sm:items-start sm:justify-between">
           <div>
             <Logo />
             <p className="mt-3 max-w-xs text-sm leading-6 text-mist">
@@ -244,8 +229,8 @@ export function ConsoleHome() {
               <p className="font-mono text-[10px] tracking-[0.18em] text-signal">GUIDE</p>
               <ul className="mt-3 space-y-2">
                 <li><a href="#how" className="hover:text-foam">How it works</a></li>
-                <li><a href="#library" className="hover:text-foam">Explore games</a></li>
-                <li><a href="#top" className="hover:text-foam">About</a></li>
+                <li><a href="#games" className="hover:text-foam">Explore games</a></li>
+                <li><a href="#pad" className="hover:text-foam">Try a swing</a></li>
               </ul>
             </div>
             <div>

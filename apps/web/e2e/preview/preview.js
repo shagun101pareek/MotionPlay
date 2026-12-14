@@ -15,7 +15,7 @@
       __defProp(target, name, { get: all[name], enumerable: true });
   };
 
-  // ../../../../node_modules/three/build/three.core.js
+  // ../../node_modules/three/build/three.core.js
   function arrayNeedsUint32(array) {
     for (let i = array.length - 1; i >= 0; --i) {
       if (array[i] >= 65535) return true;
@@ -118,11 +118,101 @@
   function euclideanModulo(n, m) {
     return (n % m + m) % m;
   }
+  function mapLinear(x, a1, a2, b1, b2) {
+    return b1 + (x - a1) * (b2 - b1) / (a2 - a1);
+  }
+  function inverseLerp(x, y, value) {
+    if (x !== y) {
+      return (value - x) / (y - x);
+    } else {
+      return 0;
+    }
+  }
   function lerp(x, y, t) {
     return (1 - t) * x + t * y;
   }
+  function damp(x, y, lambda, dt) {
+    return lerp(x, y, 1 - Math.exp(-lambda * dt));
+  }
+  function pingpong(x, length = 1) {
+    return length - Math.abs(euclideanModulo(x, length * 2) - length);
+  }
+  function smoothstep(x, min, max) {
+    if (x <= min) return 0;
+    if (x >= max) return 1;
+    x = (x - min) / (max - min);
+    return x * x * (3 - 2 * x);
+  }
+  function smootherstep(x, min, max) {
+    if (x <= min) return 0;
+    if (x >= max) return 1;
+    x = (x - min) / (max - min);
+    return x * x * x * (x * (x * 6 - 15) + 10);
+  }
+  function randInt(low, high) {
+    return low + Math.floor(Math.random() * (high - low + 1));
+  }
+  function randFloat(low, high) {
+    return low + Math.random() * (high - low);
+  }
+  function randFloatSpread(range) {
+    return range * (0.5 - Math.random());
+  }
+  function seededRandom(s) {
+    if (s !== void 0) _seed = s;
+    let t = _seed += 1831565813;
+    t = Math.imul(t ^ t >>> 15, t | 1);
+    t ^= t + Math.imul(t ^ t >>> 7, t | 61);
+    return ((t ^ t >>> 14) >>> 0) / 4294967296;
+  }
+  function degToRad(degrees) {
+    return degrees * DEG2RAD;
+  }
+  function radToDeg(radians) {
+    return radians * RAD2DEG;
+  }
+  function isPowerOfTwo(value) {
+    return value > 0 && Number.isInteger(value) && 2 ** Math.round(Math.log2(value)) === value;
+  }
+  function ceilPowerOfTwo(value) {
+    return Math.pow(2, Math.ceil(Math.log(value) / Math.LN2));
+  }
   function floorPowerOfTwo(value) {
     return Math.pow(2, Math.floor(Math.log(value) / Math.LN2));
+  }
+  function setQuaternionFromProperEuler(q, a, b, c, order) {
+    const cos = Math.cos;
+    const sin = Math.sin;
+    const c2 = cos(b / 2);
+    const s2 = sin(b / 2);
+    const c13 = cos((a + c) / 2);
+    const s13 = sin((a + c) / 2);
+    const c1_3 = cos((a - c) / 2);
+    const s1_3 = sin((a - c) / 2);
+    const c3_1 = cos((c - a) / 2);
+    const s3_1 = sin((c - a) / 2);
+    switch (order) {
+      case "XYX":
+        q.set(c2 * s13, s2 * c1_3, s2 * s1_3, c2 * c13);
+        break;
+      case "YZY":
+        q.set(s2 * s1_3, c2 * s13, s2 * c1_3, c2 * c13);
+        break;
+      case "ZXZ":
+        q.set(s2 * c1_3, s2 * s1_3, c2 * s13, c2 * c13);
+        break;
+      case "XZX":
+        q.set(c2 * s13, s2 * s3_1, s2 * c3_1, c2 * c13);
+        break;
+      case "YXY":
+        q.set(s2 * c3_1, c2 * s13, s2 * s3_1, c2 * c13);
+        break;
+      case "ZYZ":
+        q.set(s2 * s3_1, s2 * c3_1, c2 * s13, c2 * c13);
+        break;
+      default:
+        warn("MathUtils: .setQuaternionFromProperEuler() encountered an unknown order: " + order);
+    }
   }
   function getNormalizationScale(array) {
     switch (array.constructor) {
@@ -301,6 +391,26 @@
     }
     return true;
   }
+  function getArrayKey(array) {
+    if (array.buffer._uuid === void 0) {
+      array.buffer._uuid = generateUUID();
+    }
+    if (array.byteOffset === 0 && array.byteLength === array.buffer.byteLength) return array.buffer._uuid;
+    return array.buffer._uuid + ":" + array.byteOffset + ":" + array.byteLength;
+  }
+  function transformVertex(vertexPosition, mvPosition, center, scale, sin, cos) {
+    _alignedPosition.subVectors(vertexPosition, center).addScalar(0.5).multiply(scale);
+    if (sin !== void 0) {
+      _rotatedPosition.x = cos * _alignedPosition.x - sin * _alignedPosition.y;
+      _rotatedPosition.y = sin * _alignedPosition.x + cos * _alignedPosition.y;
+    } else {
+      _rotatedPosition.copy(_alignedPosition);
+    }
+    vertexPosition.copy(mvPosition);
+    vertexPosition.x += _rotatedPosition.x;
+    vertexPosition.y += _rotatedPosition.y;
+    vertexPosition.applyMatrix4(_viewWorldMatrix);
+  }
   function checkIntersection$1(object, material, raycaster, ray, pA, pB, pC, point) {
     let intersect;
     if (material.side === BackSide) {
@@ -372,6 +482,69 @@
       });
     }
   }
+  function CubicPoly() {
+    let c0 = 0, c1 = 0, c2 = 0, c3 = 0;
+    function init(x0, x1, t0, t1) {
+      c0 = x0;
+      c1 = t0;
+      c2 = -3 * x0 + 3 * x1 - 2 * t0 - t1;
+      c3 = 2 * x0 - 2 * x1 + t0 + t1;
+    }
+    return {
+      initCatmullRom: function(x0, x1, x2, x3, tension) {
+        init(x1, x2, tension * (x2 - x0), tension * (x3 - x1));
+      },
+      initNonuniformCatmullRom: function(x0, x1, x2, x3, dt0, dt1, dt2) {
+        let t1 = (x1 - x0) / dt0 - (x2 - x0) / (dt0 + dt1) + (x2 - x1) / dt1;
+        let t2 = (x2 - x1) / dt1 - (x3 - x1) / (dt1 + dt2) + (x3 - x2) / dt2;
+        t1 *= dt1;
+        t2 *= dt1;
+        init(x1, x2, t1, t2);
+      },
+      calc: function(t) {
+        const t2 = t * t;
+        const t3 = t2 * t;
+        return c0 + c1 * t + c2 * t2 + c3 * t3;
+      }
+    };
+  }
+  function CatmullRom(t, p0, p1, p2, p3) {
+    const v0 = (p2 - p0) * 0.5;
+    const v1 = (p3 - p1) * 0.5;
+    const t2 = t * t;
+    const t3 = t * t2;
+    return (2 * p1 - 2 * p2 + v0 + v1) * t3 + (-3 * p1 + 3 * p2 - 2 * v0 - v1) * t2 + v0 * t + p1;
+  }
+  function QuadraticBezierP0(t, p) {
+    const k = 1 - t;
+    return k * k * p;
+  }
+  function QuadraticBezierP1(t, p) {
+    return 2 * (1 - t) * t * p;
+  }
+  function QuadraticBezierP2(t, p) {
+    return t * t * p;
+  }
+  function QuadraticBezier(t, p0, p1, p2) {
+    return QuadraticBezierP0(t, p0) + QuadraticBezierP1(t, p1) + QuadraticBezierP2(t, p2);
+  }
+  function CubicBezierP0(t, p) {
+    const k = 1 - t;
+    return k * k * k * p;
+  }
+  function CubicBezierP1(t, p) {
+    const k = 1 - t;
+    return 3 * k * k * t * p;
+  }
+  function CubicBezierP2(t, p) {
+    return 3 * (1 - t) * t * t * p;
+  }
+  function CubicBezierP3(t, p) {
+    return t * t * t * p;
+  }
+  function CubicBezier(t, p0, p1, p2, p3) {
+    return CubicBezierP0(t, p0) + CubicBezierP1(t, p1) + CubicBezierP2(t, p2) + CubicBezierP3(t, p3);
+  }
   function cloneUniforms(src) {
     const dst = {};
     for (const u in src) {
@@ -405,9 +578,9 @@
   function mergeUniforms(uniforms) {
     const merged = {};
     for (let u = 0; u < uniforms.length; u++) {
-      const tmp = cloneUniforms(uniforms[u]);
-      for (const p in tmp) {
-        merged[p] = tmp[p];
+      const tmp3 = cloneUniforms(uniforms[u]);
+      for (const p in tmp3) {
+        merged[p] = tmp3[p];
       }
     }
     return merged;
@@ -586,9 +759,9 @@
     }
     throw new Error(`THREE.TextureUtils: Unknown texture type ${type}.`);
   }
-  var REVISION, CullFaceNone, CullFaceBack, CullFaceFront, PCFShadowMap, PCFSoftShadowMap, VSMShadowMap, FrontSide, BackSide, DoubleSide, NoBlending, NormalBlending, AdditiveBlending, SubtractiveBlending, MultiplyBlending, CustomBlending, AddEquation, SubtractEquation, ReverseSubtractEquation, MinEquation, MaxEquation, ZeroFactor, OneFactor, SrcColorFactor, OneMinusSrcColorFactor, SrcAlphaFactor, OneMinusSrcAlphaFactor, DstAlphaFactor, OneMinusDstAlphaFactor, DstColorFactor, OneMinusDstColorFactor, SrcAlphaSaturateFactor, ConstantColorFactor, OneMinusConstantColorFactor, ConstantAlphaFactor, OneMinusConstantAlphaFactor, NeverDepth, AlwaysDepth, LessDepth, LessEqualDepth, EqualDepth, GreaterEqualDepth, GreaterDepth, NotEqualDepth, MultiplyOperation, MixOperation, AddOperation, NoToneMapping, LinearToneMapping, ReinhardToneMapping, CineonToneMapping, ACESFilmicToneMapping, CustomToneMapping, AgXToneMapping, NeutralToneMapping, UVMapping, CubeReflectionMapping, CubeRefractionMapping, EquirectangularReflectionMapping, EquirectangularRefractionMapping, RepeatWrapping, ClampToEdgeWrapping, MirroredRepeatWrapping, NearestFilter, NearestMipmapNearestFilter, NearestMipmapLinearFilter, LinearFilter, LinearMipmapNearestFilter, LinearMipmapLinearFilter, UnsignedByteType, ByteType, ShortType, UnsignedShortType, IntType, UnsignedIntType, FloatType, HalfFloatType, UnsignedShort4444Type, UnsignedShort5551Type, UnsignedInt248Type, UnsignedInt5999Type, UnsignedInt101111Type, AlphaFormat, RGBFormat, RGBAFormat, DepthFormat, DepthStencilFormat, RedFormat, RedIntegerFormat, RGFormat, RGIntegerFormat, RGBAIntegerFormat, RGB_S3TC_DXT1_Format, RGBA_S3TC_DXT1_Format, RGBA_S3TC_DXT3_Format, RGBA_S3TC_DXT5_Format, RGB_PVRTC_4BPPV1_Format, RGB_PVRTC_2BPPV1_Format, RGBA_PVRTC_4BPPV1_Format, RGBA_PVRTC_2BPPV1_Format, RGB_ETC1_Format, RGB_ETC2_Format, RGBA_ETC2_EAC_Format, R11_EAC_Format, SIGNED_R11_EAC_Format, RG11_EAC_Format, SIGNED_RG11_EAC_Format, RGBA_ASTC_4x4_Format, RGBA_ASTC_5x4_Format, RGBA_ASTC_5x5_Format, RGBA_ASTC_6x5_Format, RGBA_ASTC_6x6_Format, RGBA_ASTC_8x5_Format, RGBA_ASTC_8x6_Format, RGBA_ASTC_8x8_Format, RGBA_ASTC_10x5_Format, RGBA_ASTC_10x6_Format, RGBA_ASTC_10x8_Format, RGBA_ASTC_10x10_Format, RGBA_ASTC_12x10_Format, RGBA_ASTC_12x12_Format, RGBA_BPTC_Format, RGB_BPTC_SIGNED_Format, RGB_BPTC_UNSIGNED_Format, RED_RGTC1_Format, SIGNED_RED_RGTC1_Format, RED_GREEN_RGTC2_Format, SIGNED_RED_GREEN_RGTC2_Format, InterpolateDiscrete, InterpolateLinear, InterpolateSmooth, InterpolateBezier, ZeroCurvatureEnding, ZeroSlopeEnding, WrapAroundEnding, BasicDepthPacking, TangentSpaceNormalMap, ObjectSpaceNormalMap, NoColorSpace, SRGBColorSpace, LinearSRGBColorSpace, LinearTransfer, SRGBTransfer, KeepStencilOp, AlwaysStencilFunc, NeverCompare, LessCompare, EqualCompare, LessEqualCompare, GreaterCompare, NotEqualCompare, GreaterEqualCompare, AlwaysCompare, StaticDrawUsage, GLSL3, WebGLCoordinateSystem, WebGPUCoordinateSystem, _cache, _setConsoleFunction, ReversedDepthFuncs, EventDispatcher, _lut, DEG2RAD, RAD2DEG, Vector2, Quaternion, Vector3, _vector$c, _quaternion$5, Matrix3, _m3, LINEAR_REC709_TO_XYZ, XYZ_TO_LINEAR_REC709, ColorManagement, _canvas, ImageUtils, _sourceId, TextureSource, _textureId, _tempVec3, Texture, Vector4, RenderTarget, WebGLRenderTarget, DataArrayTexture, Data3DTexture, Matrix4, _v1$7, _m1$2, _zero, _one, _x, _y, _z, _matrix$2, _quaternion$4, Euler, Layers, _object3DId, _v1$6, _q1, _m1$1, _target, _position$4, _scale$3, _quaternion$3, _xAxis, _yAxis, _zAxis, _addedEvent, _removedEvent, _childaddedEvent, _childremovedEvent, Object3D, Group, _moveEvent, WebXRController, _colorKeywords, _hslA, _hslB, Color, _color, Fog, Scene, _v0$2, _v1$5, _v2$4, _v3$2, _vab, _vac, _vbc, _vap, _vbp, _vcp, _v40, _v41, _v42, Triangle, Box3, _points, _vector$b, _box$4, _v0$1, _v1$4, _v2$3, _f0, _f1, _f2, _center, _extents, _triangleNormal, _testAxis, _vector$a, _vector2$1, _id$2, BufferAttribute, Uint16BufferAttribute, Uint32BufferAttribute, Float32BufferAttribute, _box$3, _v1$3, _v2$2, Sphere, _id$1, _m1, _obj, _offset, _box$2, _boxMorphTargets, _vector$9, BufferGeometry, _vector1, _vector2, _normalMatrix, Plane, _materialId, Material, _vector$7, _segCenter, _segDir, _diff, Ray, MeshBasicMaterial, _inverseMatrix$3, _ray$3, _sphere$6, _sphereHitAt, _vA, _vB, _vC, _tempA, _morphA, _intersectionPoint, _intersectionPointWorld, Mesh, DataTexture, InstancedBufferAttribute, _instanceLocalMatrix, _instanceWorldMatrix, _instanceIntersects, _box3, _identity, _mesh$1, _sphere$4, InstancedMesh, _sphere$3, _defaultSpriteCenter, _vector$6, Frustum, _projScreenMatrix$1, FrustumArray, PointsMaterial, _inverseMatrix, _ray, _sphere, _position$3, Points, CubeTexture, CanvasTexture, DepthTexture, CubeDepthTexture, ExternalTexture, BoxGeometry, CapsuleGeometry, CircleGeometry, CylinderGeometry, ConeGeometry, PlaneGeometry, RingGeometry, SphereGeometry, TorusGeometry, UniformsUtils, default_vertex, default_fragment, ShaderMaterial, RawShaderMaterial, MeshStandardMaterial, MeshPhysicalMaterial, MeshLambertMaterial, MeshDepthMaterial, MeshDistanceMaterial, Interpolant, CubicInterpolant, LinearInterpolant, DiscreteInterpolant, BezierInterpolant, KeyframeTrack, BooleanKeyframeTrack, ColorKeyframeTrack, NumberKeyframeTrack, QuaternionLinearInterpolant, QuaternionKeyframeTrack, StringKeyframeTrack, VectorKeyframeTrack, LoadingManager, DefaultLoadingManager, Loader, Light, HemisphereLight, _projScreenMatrix, _lightPositionWorld, _lookTarget, LightShadow, _position$2, _quaternion$2, _scale$2, Camera, _v3$1, _minTarget, _maxTarget, PerspectiveCamera, SpotLightShadow, SpotLight, PointLightShadow, PointLight, OrthographicCamera, DirectionalLightShadow, DirectionalLight, AmbientLight, fov, aspect, CubeCamera, ArrayCamera, Timer, _RESERVED_CHARS_RE, _reservedRe, _wordChar, _wordCharOrDot, _directoryRe, _nodeRe, _objectRe, _propertyRe, _trackRe, _supportedObjectNames, Composite, PropertyBinding, _controlInterpolantsResultBuffer, Matrix2;
+  var REVISION, CullFaceNone, CullFaceBack, CullFaceFront, PCFShadowMap, PCFSoftShadowMap, VSMShadowMap, FrontSide, BackSide, DoubleSide, NoBlending, NormalBlending, AdditiveBlending, SubtractiveBlending, MultiplyBlending, CustomBlending, AddEquation, SubtractEquation, ReverseSubtractEquation, MinEquation, MaxEquation, ZeroFactor, OneFactor, SrcColorFactor, OneMinusSrcColorFactor, SrcAlphaFactor, OneMinusSrcAlphaFactor, DstAlphaFactor, OneMinusDstAlphaFactor, DstColorFactor, OneMinusDstColorFactor, SrcAlphaSaturateFactor, ConstantColorFactor, OneMinusConstantColorFactor, ConstantAlphaFactor, OneMinusConstantAlphaFactor, NeverDepth, AlwaysDepth, LessDepth, LessEqualDepth, EqualDepth, GreaterEqualDepth, GreaterDepth, NotEqualDepth, MultiplyOperation, MixOperation, AddOperation, NoToneMapping, LinearToneMapping, ReinhardToneMapping, CineonToneMapping, ACESFilmicToneMapping, CustomToneMapping, AgXToneMapping, NeutralToneMapping, UVMapping, CubeReflectionMapping, CubeRefractionMapping, EquirectangularReflectionMapping, EquirectangularRefractionMapping, RepeatWrapping, ClampToEdgeWrapping, MirroredRepeatWrapping, NearestFilter, NearestMipmapNearestFilter, NearestMipmapLinearFilter, LinearFilter, LinearMipmapNearestFilter, LinearMipmapLinearFilter, UnsignedByteType, ByteType, ShortType, UnsignedShortType, IntType, UnsignedIntType, FloatType, HalfFloatType, UnsignedShort4444Type, UnsignedShort5551Type, UnsignedInt248Type, UnsignedInt5999Type, UnsignedInt101111Type, AlphaFormat, RGBFormat, RGBAFormat, DepthFormat, DepthStencilFormat, RedFormat, RedIntegerFormat, RGFormat, RGIntegerFormat, RGBAIntegerFormat, RGB_S3TC_DXT1_Format, RGBA_S3TC_DXT1_Format, RGBA_S3TC_DXT3_Format, RGBA_S3TC_DXT5_Format, RGB_PVRTC_4BPPV1_Format, RGB_PVRTC_2BPPV1_Format, RGBA_PVRTC_4BPPV1_Format, RGBA_PVRTC_2BPPV1_Format, RGB_ETC1_Format, RGB_ETC2_Format, RGBA_ETC2_EAC_Format, R11_EAC_Format, SIGNED_R11_EAC_Format, RG11_EAC_Format, SIGNED_RG11_EAC_Format, RGBA_ASTC_4x4_Format, RGBA_ASTC_5x4_Format, RGBA_ASTC_5x5_Format, RGBA_ASTC_6x5_Format, RGBA_ASTC_6x6_Format, RGBA_ASTC_8x5_Format, RGBA_ASTC_8x6_Format, RGBA_ASTC_8x8_Format, RGBA_ASTC_10x5_Format, RGBA_ASTC_10x6_Format, RGBA_ASTC_10x8_Format, RGBA_ASTC_10x10_Format, RGBA_ASTC_12x10_Format, RGBA_ASTC_12x12_Format, RGBA_BPTC_Format, RGB_BPTC_SIGNED_Format, RGB_BPTC_UNSIGNED_Format, RED_RGTC1_Format, SIGNED_RED_RGTC1_Format, RED_GREEN_RGTC2_Format, SIGNED_RED_GREEN_RGTC2_Format, InterpolateDiscrete, InterpolateLinear, InterpolateSmooth, InterpolateBezier, ZeroCurvatureEnding, ZeroSlopeEnding, WrapAroundEnding, BasicDepthPacking, TangentSpaceNormalMap, ObjectSpaceNormalMap, NoColorSpace, SRGBColorSpace, LinearSRGBColorSpace, LinearTransfer, SRGBTransfer, KeepStencilOp, AlwaysStencilFunc, NeverCompare, LessCompare, EqualCompare, LessEqualCompare, GreaterCompare, NotEqualCompare, GreaterEqualCompare, AlwaysCompare, StaticDrawUsage, GLSL3, WebGLCoordinateSystem, WebGPUCoordinateSystem, _cache, _setConsoleFunction, ReversedDepthFuncs, EventDispatcher, _lut, _seed, DEG2RAD, RAD2DEG, MathUtils, Vector2, Quaternion, Vector3, _vector$c, _quaternion$5, Matrix3, _m3, LINEAR_REC709_TO_XYZ, XYZ_TO_LINEAR_REC709, ColorManagement, _canvas, ImageUtils, _sourceId, TextureSource, _textureId, _tempVec3, Texture, Vector4, RenderTarget, WebGLRenderTarget, DataArrayTexture, Data3DTexture, Matrix4, _v1$7, _m1$2, _zero, _one, _x, _y, _z, _matrix$2, _quaternion$4, Euler, Layers, _object3DId, _v1$6, _q1, _m1$1, _target, _position$4, _scale$3, _quaternion$3, _xAxis, _yAxis, _zAxis, _addedEvent, _removedEvent, _childaddedEvent, _childremovedEvent, Object3D, Group, _moveEvent, WebXRController, _colorKeywords, _hslA, _hslB, Color, _color, Fog, Scene, _v0$2, _v1$5, _v2$4, _v3$2, _vab, _vac, _vbc, _vap, _vbp, _vcp, _v40, _v41, _v42, Triangle, Box3, _points, _vector$b, _box$4, _v0$1, _v1$4, _v2$3, _f0, _f1, _f2, _center, _extents, _triangleNormal, _testAxis, _vector$a, _vector2$1, _id$2, BufferAttribute, Uint16BufferAttribute, Uint32BufferAttribute, Float32BufferAttribute, _box$3, _v1$3, _v2$2, Sphere, _id$1, _m1, _obj, _offset, _box$2, _boxMorphTargets, _vector$9, BufferGeometry, InterleavedBuffer, _vector$8, InterleavedBufferAttribute, _vector1, _vector2, _normalMatrix, Plane, _materialId, Material, SpriteMaterial, _geometry, _intersectPoint, _worldScale, _mvPosition, _alignedPosition, _rotatedPosition, _viewWorldMatrix, _vA$1, _vB$1, _vC$1, _uvA, _uvB, _uvC, Sprite, _vector$7, _segCenter, _segDir, _diff, Ray, MeshBasicMaterial, _inverseMatrix$3, _ray$3, _sphere$6, _sphereHitAt, _vA, _vB, _vC, _tempA, _morphA, _intersectionPoint, _intersectionPointWorld, Mesh, DataTexture, InstancedBufferAttribute, _instanceLocalMatrix, _instanceWorldMatrix, _instanceIntersects, _box3, _identity, _mesh$1, _sphere$4, InstancedMesh, _sphere$3, _defaultSpriteCenter, _vector$6, Frustum, _projScreenMatrix$1, FrustumArray, PointsMaterial, _inverseMatrix, _ray, _sphere, _position$3, Points, CubeTexture, CanvasTexture, DepthTexture, CubeDepthTexture, ExternalTexture, BoxGeometry, CapsuleGeometry, CircleGeometry, CylinderGeometry, ConeGeometry, Curve, EllipseCurve, ArcCurve, tmp, tmp2, px, py, pz, CatmullRomCurve3, CubicBezierCurve, CubicBezierCurve3, LineCurve, LineCurve3, QuadraticBezierCurve, QuadraticBezierCurve3, SplineCurve, Curves, LatheGeometry, PlaneGeometry, RingGeometry, SphereGeometry, TorusGeometry, TubeGeometry, UniformsUtils, default_vertex, default_fragment, ShaderMaterial, RawShaderMaterial, MeshStandardMaterial, MeshPhysicalMaterial, MeshLambertMaterial, MeshDepthMaterial, MeshDistanceMaterial, Interpolant, CubicInterpolant, LinearInterpolant, DiscreteInterpolant, BezierInterpolant, KeyframeTrack, BooleanKeyframeTrack, ColorKeyframeTrack, NumberKeyframeTrack, QuaternionLinearInterpolant, QuaternionKeyframeTrack, StringKeyframeTrack, VectorKeyframeTrack, LoadingManager, DefaultLoadingManager, Loader, Light, HemisphereLight, _projScreenMatrix, _lightPositionWorld, _lookTarget, LightShadow, _position$2, _quaternion$2, _scale$2, Camera, _v3$1, _minTarget, _maxTarget, PerspectiveCamera, SpotLightShadow, SpotLight, PointLightShadow, PointLight, OrthographicCamera, DirectionalLightShadow, DirectionalLight, AmbientLight, fov, aspect, CubeCamera, ArrayCamera, Timer, _RESERVED_CHARS_RE, _reservedRe, _wordChar, _wordCharOrDot, _directoryRe, _nodeRe, _objectRe, _propertyRe, _trackRe, _supportedObjectNames, Composite, PropertyBinding, _controlInterpolantsResultBuffer, Matrix2;
   var init_three_core = __esm({
-    "../../../../node_modules/three/build/three.core.js"() {
+    "../../node_modules/three/build/three.core.js"() {
       "use strict";
       REVISION = "187";
       CullFaceNone = 0;
@@ -825,8 +998,253 @@
         }
       };
       _lut = ["00", "01", "02", "03", "04", "05", "06", "07", "08", "09", "0a", "0b", "0c", "0d", "0e", "0f", "10", "11", "12", "13", "14", "15", "16", "17", "18", "19", "1a", "1b", "1c", "1d", "1e", "1f", "20", "21", "22", "23", "24", "25", "26", "27", "28", "29", "2a", "2b", "2c", "2d", "2e", "2f", "30", "31", "32", "33", "34", "35", "36", "37", "38", "39", "3a", "3b", "3c", "3d", "3e", "3f", "40", "41", "42", "43", "44", "45", "46", "47", "48", "49", "4a", "4b", "4c", "4d", "4e", "4f", "50", "51", "52", "53", "54", "55", "56", "57", "58", "59", "5a", "5b", "5c", "5d", "5e", "5f", "60", "61", "62", "63", "64", "65", "66", "67", "68", "69", "6a", "6b", "6c", "6d", "6e", "6f", "70", "71", "72", "73", "74", "75", "76", "77", "78", "79", "7a", "7b", "7c", "7d", "7e", "7f", "80", "81", "82", "83", "84", "85", "86", "87", "88", "89", "8a", "8b", "8c", "8d", "8e", "8f", "90", "91", "92", "93", "94", "95", "96", "97", "98", "99", "9a", "9b", "9c", "9d", "9e", "9f", "a0", "a1", "a2", "a3", "a4", "a5", "a6", "a7", "a8", "a9", "aa", "ab", "ac", "ad", "ae", "af", "b0", "b1", "b2", "b3", "b4", "b5", "b6", "b7", "b8", "b9", "ba", "bb", "bc", "bd", "be", "bf", "c0", "c1", "c2", "c3", "c4", "c5", "c6", "c7", "c8", "c9", "ca", "cb", "cc", "cd", "ce", "cf", "d0", "d1", "d2", "d3", "d4", "d5", "d6", "d7", "d8", "d9", "da", "db", "dc", "dd", "de", "df", "e0", "e1", "e2", "e3", "e4", "e5", "e6", "e7", "e8", "e9", "ea", "eb", "ec", "ed", "ee", "ef", "f0", "f1", "f2", "f3", "f4", "f5", "f6", "f7", "f8", "f9", "fa", "fb", "fc", "fd", "fe", "ff"];
+      _seed = 1234567;
       DEG2RAD = Math.PI / 180;
       RAD2DEG = 180 / Math.PI;
+      MathUtils = {
+        DEG2RAD,
+        RAD2DEG,
+        /**
+         * Generate a [UUID](https://en.wikipedia.org/wiki/Universally_unique_identifier)
+         * (universally unique identifier).
+         *
+         * @static
+         * @method
+         * @return {string} The UUID.
+         */
+        generateUUID,
+        /**
+         * Clamps the given value between min and max.
+         *
+         * @static
+         * @method
+         * @param {number} value - The value to clamp.
+         * @param {number} min - The min value.
+         * @param {number} max - The max value.
+         * @return {number} The clamped value.
+         */
+        clamp: clamp2,
+        /**
+         * Computes the Euclidean modulo of the given parameters that
+         * is `( ( n % m ) + m ) % m`.
+         *
+         * @static
+         * @method
+         * @param {number} n - The first parameter.
+         * @param {number} m - The second parameter.
+         * @return {number} The Euclidean modulo.
+         */
+        euclideanModulo,
+        /**
+         * Performs a linear mapping from range `<a1, a2>` to range `<b1, b2>`
+         * for the given value.
+         *
+         * @static
+         * @method
+         * @param {number} x - The value to be mapped.
+         * @param {number} a1 - Minimum value for range A.
+         * @param {number} a2 - Maximum value for range A.
+         * @param {number} b1 - Minimum value for range B.
+         * @param {number} b2 - Maximum value for range B.
+         * @return {number} The mapped value.
+         */
+        mapLinear,
+        /**
+         * Returns the percentage in the closed interval `[0, 1]` of the given value
+         * between the start and end point.
+         *
+         * @static
+         * @method
+         * @param {number} x - The start point
+         * @param {number} y - The end point.
+         * @param {number} value - A value between start and end.
+         * @return {number} The interpolation factor.
+         */
+        inverseLerp,
+        /**
+         * Returns a value linearly interpolated from two known points based on the given interval -
+         * `t = 0` will return `x` and `t = 1` will return `y`.
+         *
+         * @static
+         * @method
+         * @param {number} x - The start point
+         * @param {number} y - The end point.
+         * @param {number} t - The interpolation factor in the closed interval `[0, 1]`.
+         * @return {number} The interpolated value.
+         */
+        lerp,
+        /**
+         * Smoothly interpolate a number from `x` to `y` in  a spring-like manner using a delta
+         * time to maintain frame rate independent movement. For details, see
+         * [Frame rate independent damping using lerp](http://www.rorydriscoll.com/2016/03/07/frame-rate-independent-damping-using-lerp/).
+         *
+         * @static
+         * @method
+         * @param {number} x - The current point.
+         * @param {number} y - The target point.
+         * @param {number} lambda - A higher lambda value will make the movement more sudden,
+         * and a lower value will make the movement more gradual.
+         * @param {number} dt - Delta time in seconds.
+         * @return {number} The interpolated value.
+         */
+        damp,
+        /**
+         * Returns a value that alternates between `0` and the given `length` parameter.
+         *
+         * @static
+         * @method
+         * @param {number} x - The value to pingpong.
+         * @param {number} [length=1] - The positive value the function will pingpong to.
+         * @return {number} The alternated value.
+         */
+        pingpong,
+        /**
+         * Returns a value in the range `[0,1]` that represents the percentage that `x` has
+         * moved between `min` and `max`, but smoothed or slowed down the closer `x` is to
+         * the `min` and `max`.
+         *
+         * See [Smoothstep](http://en.wikipedia.org/wiki/Smoothstep) for more details.
+         *
+         * @static
+         * @method
+         * @param {number} x - The value to evaluate based on its position between min and max.
+         * @param {number} min - The min value. Any x value below min will be `0`.
+         * @param {number} max - The max value. Any x value above max will be `1`.
+         * @return {number} The alternated value.
+         */
+        smoothstep,
+        /**
+         * A [variation on smoothstep](https://en.wikipedia.org/wiki/Smoothstep#Variations)
+         * that has zero 1st and 2nd order derivatives at x=0 and x=1.
+         *
+         * @static
+         * @method
+         * @param {number} x - The value to evaluate based on its position between min and max.
+         * @param {number} min - The min value. Any x value below min will be `0`.
+         * @param {number} max - The max value. Any x value above max will be `1`.
+         * @return {number} The alternated value.
+         */
+        smootherstep,
+        /**
+         * Returns a random integer from `<low, high>` interval.
+         *
+         * @static
+         * @method
+         * @param {number} low - The lower value boundary.
+         * @param {number} high - The upper value boundary
+         * @return {number} A random integer.
+         */
+        randInt,
+        /**
+         * Returns a random float from `<low, high>` interval.
+         *
+         * @static
+         * @method
+         * @param {number} low - The lower value boundary.
+         * @param {number} high - The upper value boundary
+         * @return {number} A random float.
+         */
+        randFloat,
+        /**
+         * Returns a random integer from `<-range/2, range/2>` interval.
+         *
+         * @static
+         * @method
+         * @param {number} range - Defines the value range.
+         * @return {number} A random float.
+         */
+        randFloatSpread,
+        /**
+         * Returns a deterministic pseudo-random float in the interval `[0, 1]`.
+         *
+         * @static
+         * @method
+         * @param {number} [s] - The integer seed.
+         * @return {number} A random float.
+         */
+        seededRandom,
+        /**
+         * Converts degrees to radians.
+         *
+         * @static
+         * @method
+         * @param {number} degrees - A value in degrees.
+         * @return {number} The converted value in radians.
+         */
+        degToRad,
+        /**
+         * Converts radians to degrees.
+         *
+         * @static
+         * @method
+         * @param {number} radians - A value in radians.
+         * @return {number} The converted value in degrees.
+         */
+        radToDeg,
+        /**
+         * Returns `true` if the given number is a power of two.
+         *
+         * @static
+         * @method
+         * @param {number} value - The value to check.
+         * @return {boolean} Whether the given number is a power of two or not.
+         */
+        isPowerOfTwo,
+        /**
+         * Returns the smallest power of two that is greater than or equal to the given number.
+         *
+         * @static
+         * @method
+         * @param {number} value - The value to find a POT for.
+         * @return {number} The smallest power of two that is greater than or equal to the given number.
+         */
+        ceilPowerOfTwo,
+        /**
+         * Returns the largest power of two that is less than or equal to the given number.
+         *
+         * @static
+         * @method
+         * @param {number} value - The value to find a POT for.
+         * @return {number} The largest power of two that is less than or equal to the given number.
+         */
+        floorPowerOfTwo,
+        /**
+         * Sets the given quaternion from the [Intrinsic Proper Euler Angles](https://en.wikipedia.org/wiki/Euler_angles)
+         * defined by the given angles and order.
+         *
+         * Rotations are applied to the axes in the order specified by order:
+         * rotation by angle `a` is applied first, then by angle `b`, then by angle `c`.
+         *
+         * @static
+         * @method
+         * @param {Quaternion} q - The quaternion to set.
+         * @param {number} a - The rotation applied to the first axis, in radians.
+         * @param {number} b - The rotation applied to the second axis, in radians.
+         * @param {number} c - The rotation applied to the third axis, in radians.
+         * @param {('XYX'|'XZX'|'YXY'|'YZY'|'ZXZ'|'ZYZ')} order - A string specifying the axes order.
+         */
+        setQuaternionFromProperEuler,
+        /**
+         * Normalizes the given value according to the given typed array.
+         *
+         * @static
+         * @method
+         * @param {number} value - The float value in the range `[0,1]` to normalize.
+         * @param {TypedArray} array - The typed array that defines the data type of the value.
+         * @return {number} The normalize value.
+         */
+        normalize,
+        /**
+         * Denormalizes the given value according to the given typed array.
+         *
+         * @static
+         * @method
+         * @param {number} value - The value to denormalize.
+         * @param {TypedArray} array - The typed array that defines the data type of the value.
+         * @return {number} The denormalize (float) value in the range `[0,1]`.
+         */
+        denormalize
+      };
       Vector2 = class {
         static {
           this.prototype.isVector2 = true;
@@ -1470,17 +1888,17 @@
           let x0 = src0[srcOffset0 + 0], y0 = src0[srcOffset0 + 1], z0 = src0[srcOffset0 + 2], w0 = src0[srcOffset0 + 3];
           let x1 = src1[srcOffset1 + 0], y1 = src1[srcOffset1 + 1], z1 = src1[srcOffset1 + 2], w1 = src1[srcOffset1 + 3];
           if (w0 !== w1 || x0 !== x1 || y0 !== y1 || z0 !== z1) {
-            let dot = x0 * x1 + y0 * y1 + z0 * z1 + w0 * w1;
-            if (dot < 0) {
+            let dot2 = x0 * x1 + y0 * y1 + z0 * z1 + w0 * w1;
+            if (dot2 < 0) {
               x1 = -x1;
               y1 = -y1;
               z1 = -z1;
               w1 = -w1;
-              dot = -dot;
+              dot2 = -dot2;
             }
             let s = 1 - t;
-            if (dot < 0.9995) {
-              const theta = Math.acos(dot);
+            if (dot2 < 0.9995) {
+              const theta = Math.acos(dot2);
               const sin = Math.sin(theta);
               s = Math.sin(s * theta) / sin;
               t = Math.sin(t * theta) / sin;
@@ -1920,17 +2338,17 @@
          */
         slerp(qb, t) {
           let x = qb._x, y = qb._y, z = qb._z, w = qb._w;
-          let dot = this.dot(qb);
-          if (dot < 0) {
+          let dot2 = this.dot(qb);
+          if (dot2 < 0) {
             x = -x;
             y = -y;
             z = -z;
             w = -w;
-            dot = -dot;
+            dot2 = -dot2;
           }
           let s = 1 - t;
-          if (dot < 0.9995) {
-            const theta = Math.acos(dot);
+          if (dot2 < 0.9995) {
+            const theta = Math.acos(dot2);
             const sin = Math.sin(theta);
             s = Math.sin(s * theta) / sin;
             t = Math.sin(t * theta) / sin;
@@ -3203,17 +3621,17 @@
          * @return {Matrix3} A reference to this matrix.
          */
         transpose() {
-          let tmp;
+          let tmp3;
           const m = this.elements;
-          tmp = m[1];
+          tmp3 = m[1];
           m[1] = m[3];
-          m[3] = tmp;
-          tmp = m[2];
+          m[3] = tmp3;
+          tmp3 = m[2];
           m[2] = m[6];
-          m[6] = tmp;
-          tmp = m[5];
+          m[6] = tmp3;
+          tmp3 = m[5];
           m[5] = m[7];
-          m[7] = tmp;
+          m[7] = tmp3;
           return this;
         }
         /**
@@ -5563,25 +5981,25 @@
          */
         transpose() {
           const te = this.elements;
-          let tmp;
-          tmp = te[1];
+          let tmp3;
+          tmp3 = te[1];
           te[1] = te[4];
-          te[4] = tmp;
-          tmp = te[2];
+          te[4] = tmp3;
+          tmp3 = te[2];
           te[2] = te[8];
-          te[8] = tmp;
-          tmp = te[6];
+          te[8] = tmp3;
+          tmp3 = te[6];
           te[6] = te[9];
-          te[9] = tmp;
-          tmp = te[3];
+          te[9] = tmp3;
+          tmp3 = te[3];
           te[3] = te[12];
-          te[12] = tmp;
-          tmp = te[7];
+          te[12] = tmp3;
+          tmp3 = te[7];
           te[7] = te[13];
-          te[13] = tmp;
-          tmp = te[11];
+          te[13] = tmp3;
+          tmp3 = te[11];
           te[11] = te[14];
-          te[14] = tmp;
+          te[14] = tmp3;
           return this;
         }
         /**
@@ -7165,11 +7583,11 @@
           this.matrix.compose(this.position, this.quaternion, this.scale);
           const pivot = this.pivot;
           if (pivot !== null) {
-            const px = pivot.x, py = pivot.y, pz = pivot.z;
+            const px2 = pivot.x, py2 = pivot.y, pz2 = pivot.z;
             const te = this.matrix.elements;
-            te[12] += px - te[0] * px - te[4] * py - te[8] * pz;
-            te[13] += py - te[1] * px - te[5] * py - te[9] * pz;
-            te[14] += pz - te[2] * px - te[6] * py - te[10] * pz;
+            te[12] += px2 - te[0] * px2 - te[4] * py2 - te[8] * pz2;
+            te[13] += py2 - te[1] * px2 - te[5] * py2 - te[9] * pz2;
+            te[14] += pz2 - te[2] * px2 - te[6] * py2 - te[10] * pz2;
           }
           this.matrixWorldNeedsUpdate = true;
         }
@@ -10703,18 +11121,18 @@
               );
             }
           }
-          const tmp = new Vector3(), tmp2 = new Vector3();
+          const tmp3 = new Vector3(), tmp22 = new Vector3();
           const n = new Vector3(), n2 = new Vector3();
           function handleVertex(v) {
             n.fromBufferAttribute(normalAttribute, v);
             n2.copy(n);
             const t = tan1[v];
-            tmp.copy(t);
-            tmp.sub(n.multiplyScalar(n.dot(t))).normalize();
-            tmp2.crossVectors(n2, t);
-            const test = tmp2.dot(tan2[v]);
+            tmp3.copy(t);
+            tmp3.sub(n.multiplyScalar(n.dot(t))).normalize();
+            tmp22.crossVectors(n2, t);
+            const test = tmp22.dot(tan2[v]);
             const w = test < 0 ? -1 : 1;
-            tangentAttribute.setXYZW(v, tmp.x, tmp.y, tmp.z, w);
+            tangentAttribute.setXYZW(v, tmp3.x, tmp3.y, tmp3.z, w);
           }
           for (let i = 0, il = positionAttribute.count; i < il; ++i) {
             if (used[i]) handleVertex(i);
@@ -10983,6 +11401,522 @@
          */
         dispose() {
           this.dispatchEvent({ type: "dispose" });
+        }
+      };
+      InterleavedBuffer = class {
+        /**
+         * Constructs a new interleaved buffer.
+         *
+         * @param {TypedArray} array - A typed array with a shared buffer storing attribute data.
+         * @param {number} stride - The number of typed-array elements per vertex.
+         */
+        constructor(array, stride) {
+          this.isInterleavedBuffer = true;
+          this.array = array;
+          this.stride = stride;
+          this.count = array !== void 0 ? array.length / stride : 0;
+          this.usage = StaticDrawUsage;
+          this.updateRanges = [];
+          this.version = 0;
+          this.uuid = generateUUID();
+        }
+        /**
+         * A callback function that is executed after the renderer has transferred the attribute array
+         * data to the GPU.
+         */
+        onUploadCallback() {
+        }
+        /**
+         * Flag to indicate that this attribute has changed and should be re-sent to
+         * the GPU. Set this to `true` when you modify the value of the array.
+         *
+         * @type {number}
+         * @default false
+         * @param {boolean} value
+         */
+        set needsUpdate(value) {
+          if (value === true) this.version++;
+        }
+        /**
+         * Sets the usage of this interleaved buffer.
+         *
+         * @param {(StaticDrawUsage|DynamicDrawUsage|StreamDrawUsage|StaticReadUsage|DynamicReadUsage|StreamReadUsage|StaticCopyUsage|DynamicCopyUsage|StreamCopyUsage)} value - The usage to set.
+         * @return {InterleavedBuffer} A reference to this interleaved buffer.
+         */
+        setUsage(value) {
+          this.usage = value;
+          return this;
+        }
+        /**
+         * Adds a range of data in the data array to be updated on the GPU.
+         *
+         * @param {number} start - Position at which to start update.
+         * @param {number} count - The number of components to update.
+         */
+        addUpdateRange(start, count) {
+          this.updateRanges.push({ start, count });
+        }
+        /**
+         * Clears the update ranges.
+         */
+        clearUpdateRanges() {
+          this.updateRanges.length = 0;
+        }
+        /**
+         * Copies the values of the given interleaved buffer to this instance.
+         *
+         * @param {InterleavedBuffer} source - The interleaved buffer to copy.
+         * @return {InterleavedBuffer} A reference to this instance.
+         */
+        copy(source) {
+          this.array = new source.array.constructor(source.array);
+          this.count = source.count;
+          this.stride = source.stride;
+          this.usage = source.usage;
+          return this;
+        }
+        /**
+         * Copies a vector from the given interleaved buffer to this one. The start
+         * and destination position in the attribute buffers are represented by the
+         * given indices.
+         *
+         * @param {number} index1 - The destination index into this interleaved buffer.
+         * @param {InterleavedBuffer} interleavedBuffer - The interleaved buffer to copy from.
+         * @param {number} index2 - The source index into the given interleaved buffer.
+         * @return {InterleavedBuffer} A reference to this instance.
+         */
+        copyAt(index1, interleavedBuffer, index2) {
+          index1 *= this.stride;
+          index2 *= interleavedBuffer.stride;
+          for (let i = 0, l = this.stride; i < l; i++) {
+            this.array[index1 + i] = interleavedBuffer.array[index2 + i];
+          }
+          return this;
+        }
+        /**
+         * Sets the given array data in the interleaved buffer.
+         *
+         * @param {(TypedArray|Array)} value - The array data to set.
+         * @param {number} [offset=0] - The offset in this interleaved buffer's array.
+         * @return {InterleavedBuffer} A reference to this instance.
+         */
+        set(value, offset = 0) {
+          this.array.set(value, offset);
+          return this;
+        }
+        /**
+         * Returns a new interleaved buffer with copied values from this instance.
+         *
+         * @param {Object} [data] - An object with shared array buffers that allows to retain shared structures.
+         * @return {InterleavedBuffer} A clone of this instance.
+         */
+        clone(data) {
+          if (data.arrayBuffers === void 0) {
+            data.arrayBuffers = {};
+          }
+          const key = getArrayKey(this.array);
+          if (data.arrayBuffers[key] === void 0) {
+            data.arrayBuffers[key] = this.array.slice(0).buffer;
+          }
+          const array = new this.array.constructor(data.arrayBuffers[key]);
+          const ib = new this.constructor(array, this.stride);
+          ib.setUsage(this.usage);
+          return ib;
+        }
+        /**
+         * Sets the given callback function that is executed after the Renderer has transferred
+         * the array data to the GPU. Can be used to perform clean-up operations after
+         * the upload when data are not needed anymore on the CPU side.
+         *
+         * @param {Function} callback - The `onUpload()` callback.
+         * @return {InterleavedBuffer} A reference to this instance.
+         */
+        onUpload(callback) {
+          this.onUploadCallback = callback;
+          return this;
+        }
+        /**
+         * Serializes the interleaved buffer into JSON.
+         *
+         * @param {Object} [data] - An optional value holding meta information about the serialization.
+         * @return {Object} A JSON object representing the serialized interleaved buffer.
+         */
+        toJSON(data) {
+          if (data.arrayBuffers === void 0) {
+            data.arrayBuffers = {};
+          }
+          const key = getArrayKey(this.array);
+          if (data.arrayBuffers[key] === void 0) {
+            data.arrayBuffers[key] = Array.from(new Uint32Array(this.array.slice(0).buffer));
+          }
+          const json = {
+            uuid: this.uuid,
+            buffer: key,
+            type: this.array.constructor.name,
+            stride: this.stride
+          };
+          json.usage = this.usage;
+          return json;
+        }
+      };
+      _vector$8 = /* @__PURE__ */ new Vector3();
+      InterleavedBufferAttribute = class _InterleavedBufferAttribute {
+        /**
+         * Constructs a new interleaved buffer attribute.
+         *
+         * @param {InterleavedBuffer} interleavedBuffer - The buffer holding the interleaved data.
+         * @param {number} itemSize - The item size.
+         * @param {number} offset - The attribute offset into the buffer.
+         * @param {boolean} [normalized=false] - Whether the data are normalized or not.
+         */
+        constructor(interleavedBuffer, itemSize, offset, normalized = false) {
+          this.isInterleavedBufferAttribute = true;
+          this.name = "";
+          this.data = interleavedBuffer;
+          this.itemSize = itemSize;
+          this.offset = offset;
+          this.normalized = normalized;
+          this._normalizationScale = interleavedBuffer !== void 0 ? getNormalizationScale(interleavedBuffer.array) : void 0;
+        }
+        /**
+         * The item count of this buffer attribute.
+         *
+         * @type {number}
+         * @readonly
+         */
+        get count() {
+          return this.data.count;
+        }
+        /**
+         * The array holding the interleaved buffer attribute data.
+         *
+         * @type {TypedArray}
+         */
+        get array() {
+          return this.data.array;
+        }
+        /**
+         * Flag to indicate that this attribute has changed and should be re-sent to
+         * the GPU. Set this to `true` when you modify the value of the array.
+         *
+         * @type {number}
+         * @default false
+         * @param {boolean} value
+         */
+        set needsUpdate(value) {
+          this.data.needsUpdate = value;
+        }
+        /**
+         * Applies the given 4x4 matrix to the given attribute. Only works with
+         * item size `3`.
+         *
+         * @param {Matrix4} m - The matrix to apply.
+         * @return {InterleavedBufferAttribute} A reference to this instance.
+         */
+        applyMatrix4(m) {
+          for (let i = 0, l = this.data.count; i < l; i++) {
+            _vector$8.fromBufferAttribute(this, i);
+            _vector$8.applyMatrix4(m);
+            this.setXYZ(i, _vector$8.x, _vector$8.y, _vector$8.z);
+          }
+          return this;
+        }
+        /**
+         * Applies the given 3x3 normal matrix to the given attribute. Only works with
+         * item size `3`.
+         *
+         * @param {Matrix3} m - The normal matrix to apply.
+         * @return {InterleavedBufferAttribute} A reference to this instance.
+         */
+        applyNormalMatrix(m) {
+          for (let i = 0, l = this.count; i < l; i++) {
+            _vector$8.fromBufferAttribute(this, i);
+            _vector$8.applyNormalMatrix(m);
+            this.setXYZ(i, _vector$8.x, _vector$8.y, _vector$8.z);
+          }
+          return this;
+        }
+        /**
+         * Applies the given 4x4 matrix to the given attribute. Only works with
+         * item size `3` and with direction vectors.
+         *
+         * @param {Matrix4} m - The matrix to apply.
+         * @return {InterleavedBufferAttribute} A reference to this instance.
+         */
+        transformDirection(m) {
+          for (let i = 0, l = this.count; i < l; i++) {
+            _vector$8.fromBufferAttribute(this, i);
+            _vector$8.transformDirection(m);
+            this.setXYZ(i, _vector$8.x, _vector$8.y, _vector$8.z);
+          }
+          return this;
+        }
+        /**
+         * Returns the given component of the vector at the given index.
+         *
+         * @param {number} index - The index into the buffer attribute.
+         * @param {number} component - The component index.
+         * @return {number} The returned value.
+         */
+        getComponent(index, component) {
+          let value = this.array[index * this.data.stride + this.offset + component];
+          if (this.normalized) value = this._denormalize(value);
+          return value;
+        }
+        /**
+         * Sets the given value to the given component of the vector at the given index.
+         *
+         * @param {number} index - The index into the buffer attribute.
+         * @param {number} component - The component index.
+         * @param {number} value - The value to set.
+         * @return {InterleavedBufferAttribute} A reference to this instance.
+         */
+        setComponent(index, component, value) {
+          if (this.normalized) value = this._normalize(value);
+          this.data.array[index * this.data.stride + this.offset + component] = value;
+          return this;
+        }
+        /**
+         * Sets the x component of the vector at the given index.
+         *
+         * @param {number} index - The index into the buffer attribute.
+         * @param {number} x - The value to set.
+         * @return {InterleavedBufferAttribute} A reference to this instance.
+         */
+        setX(index, x) {
+          if (this.normalized) x = this._normalize(x);
+          this.data.array[index * this.data.stride + this.offset] = x;
+          return this;
+        }
+        /**
+         * Sets the y component of the vector at the given index.
+         *
+         * @param {number} index - The index into the buffer attribute.
+         * @param {number} y - The value to set.
+         * @return {InterleavedBufferAttribute} A reference to this instance.
+         */
+        setY(index, y) {
+          if (this.normalized) y = this._normalize(y);
+          this.data.array[index * this.data.stride + this.offset + 1] = y;
+          return this;
+        }
+        /**
+         * Sets the z component of the vector at the given index.
+         *
+         * @param {number} index - The index into the buffer attribute.
+         * @param {number} z - The value to set.
+         * @return {InterleavedBufferAttribute} A reference to this instance.
+         */
+        setZ(index, z) {
+          if (this.normalized) z = this._normalize(z);
+          this.data.array[index * this.data.stride + this.offset + 2] = z;
+          return this;
+        }
+        /**
+         * Sets the w component of the vector at the given index.
+         *
+         * @param {number} index - The index into the buffer attribute.
+         * @param {number} w - The value to set.
+         * @return {InterleavedBufferAttribute} A reference to this instance.
+         */
+        setW(index, w) {
+          if (this.normalized) w = this._normalize(w);
+          this.data.array[index * this.data.stride + this.offset + 3] = w;
+          return this;
+        }
+        /**
+         * Returns the x component of the vector at the given index.
+         *
+         * @param {number} index - The index into the buffer attribute.
+         * @return {number} The x component.
+         */
+        getX(index) {
+          let x = this.data.array[index * this.data.stride + this.offset];
+          if (this.normalized) x = this._denormalize(x);
+          return x;
+        }
+        /**
+         * Returns the y component of the vector at the given index.
+         *
+         * @param {number} index - The index into the buffer attribute.
+         * @return {number} The y component.
+         */
+        getY(index) {
+          let y = this.data.array[index * this.data.stride + this.offset + 1];
+          if (this.normalized) y = this._denormalize(y);
+          return y;
+        }
+        /**
+         * Returns the z component of the vector at the given index.
+         *
+         * @param {number} index - The index into the buffer attribute.
+         * @return {number} The z component.
+         */
+        getZ(index) {
+          let z = this.data.array[index * this.data.stride + this.offset + 2];
+          if (this.normalized) z = this._denormalize(z);
+          return z;
+        }
+        /**
+         * Returns the w component of the vector at the given index.
+         *
+         * @param {number} index - The index into the buffer attribute.
+         * @return {number} The w component.
+         */
+        getW(index) {
+          let w = this.data.array[index * this.data.stride + this.offset + 3];
+          if (this.normalized) w = this._denormalize(w);
+          return w;
+        }
+        /**
+         * Sets the x and y component of the vector at the given index.
+         *
+         * @param {number} index - The index into the buffer attribute.
+         * @param {number} x - The value for the x component to set.
+         * @param {number} y - The value for the y component to set.
+         * @return {InterleavedBufferAttribute} A reference to this instance.
+         */
+        setXY(index, x, y) {
+          index = index * this.data.stride + this.offset;
+          if (this.normalized) {
+            x = this._normalize(x);
+            y = this._normalize(y);
+          }
+          this.data.array[index + 0] = x;
+          this.data.array[index + 1] = y;
+          return this;
+        }
+        /**
+         * Sets the x, y and z component of the vector at the given index.
+         *
+         * @param {number} index - The index into the buffer attribute.
+         * @param {number} x - The value for the x component to set.
+         * @param {number} y - The value for the y component to set.
+         * @param {number} z - The value for the z component to set.
+         * @return {InterleavedBufferAttribute} A reference to this instance.
+         */
+        setXYZ(index, x, y, z) {
+          index = index * this.data.stride + this.offset;
+          if (this.normalized) {
+            x = this._normalize(x);
+            y = this._normalize(y);
+            z = this._normalize(z);
+          }
+          this.data.array[index + 0] = x;
+          this.data.array[index + 1] = y;
+          this.data.array[index + 2] = z;
+          return this;
+        }
+        /**
+         * Sets the x, y, z and w component of the vector at the given index.
+         *
+         * @param {number} index - The index into the buffer attribute.
+         * @param {number} x - The value for the x component to set.
+         * @param {number} y - The value for the y component to set.
+         * @param {number} z - The value for the z component to set.
+         * @param {number} w - The value for the w component to set.
+         * @return {InterleavedBufferAttribute} A reference to this instance.
+         */
+        setXYZW(index, x, y, z, w) {
+          index = index * this.data.stride + this.offset;
+          if (this.normalized) {
+            x = this._normalize(x);
+            y = this._normalize(y);
+            z = this._normalize(z);
+            w = this._normalize(w);
+          }
+          this.data.array[index + 0] = x;
+          this.data.array[index + 1] = y;
+          this.data.array[index + 2] = z;
+          this.data.array[index + 3] = w;
+          return this;
+        }
+        /**
+         * Returns a new buffer attribute with copied values from this instance.
+         *
+         * If no parameter is provided, cloning an interleaved buffer attribute will de-interleave buffer data.
+         *
+         * @param {Object} [data] - An object with interleaved buffers that allows to retain the interleaved property.
+         * @return {BufferAttribute|InterleavedBufferAttribute} A clone of this instance.
+         */
+        clone(data) {
+          if (data === void 0) {
+            log("InterleavedBufferAttribute.clone(): Cloning an interleaved buffer attribute will de-interleave buffer data.");
+            const array = [];
+            for (let i = 0; i < this.count; i++) {
+              const index = i * this.data.stride + this.offset;
+              for (let j = 0; j < this.itemSize; j++) {
+                array.push(this.data.array[index + j]);
+              }
+            }
+            return new BufferAttribute(new this.array.constructor(array), this.itemSize, this.normalized);
+          } else {
+            if (data.interleavedBuffers === void 0) {
+              data.interleavedBuffers = {};
+            }
+            if (data.interleavedBuffers[this.data.uuid] === void 0) {
+              data.interleavedBuffers[this.data.uuid] = this.data.clone(data);
+            }
+            return new _InterleavedBufferAttribute(data.interleavedBuffers[this.data.uuid], this.itemSize, this.offset, this.normalized);
+          }
+        }
+        /**
+         * Serializes the buffer attribute into JSON.
+         *
+         * If no parameter is provided, cloning an interleaved buffer attribute will de-interleave buffer data.
+         *
+         * @param {Object} [data] - An optional value holding meta information about the serialization.
+         * @return {Object} A JSON object representing the serialized buffer attribute.
+         */
+        toJSON(data) {
+          if (data === void 0) {
+            log("InterleavedBufferAttribute.toJSON(): Serializing an interleaved buffer attribute will de-interleave buffer data.");
+            const array = [];
+            for (let i = 0; i < this.count; i++) {
+              const index = i * this.data.stride + this.offset;
+              for (let j = 0; j < this.itemSize; j++) {
+                array.push(this.data.array[index + j]);
+              }
+            }
+            return {
+              itemSize: this.itemSize,
+              type: this.array.constructor.name,
+              array,
+              normalized: this.normalized
+            };
+          } else {
+            if (data.interleavedBuffers === void 0) {
+              data.interleavedBuffers = {};
+            }
+            if (data.interleavedBuffers[this.data.uuid] === void 0) {
+              data.interleavedBuffers[this.data.uuid] = this.data.toJSON(data);
+            }
+            return {
+              isInterleavedBufferAttribute: true,
+              itemSize: this.itemSize,
+              data: this.data.uuid,
+              offset: this.offset,
+              normalized: this.normalized
+            };
+          }
+        }
+        /**
+         * Denormalizes the value using cached normalization factor.
+         *
+         * @private
+         */
+        _denormalize(value) {
+          const scale = this._normalizationScale;
+          return scale !== void 0 ? Math.max(value / scale, -1) : denormalize(value, this.data.array);
+        }
+        /**
+         * Normalizes the value using cached normalization factor.
+         *
+         * @private
+         */
+        _normalize(value) {
+          const scale = this._normalizationScale;
+          return scale !== void 0 ? Math.round(value * scale) : normalize(value, this.data.array);
         }
       };
       _vector1 = /* @__PURE__ */ new Vector3();
@@ -11835,6 +12769,166 @@
          */
         set needsUpdate(value) {
           if (value === true) this.version++;
+        }
+      };
+      SpriteMaterial = class extends Material {
+        /**
+         * Constructs a new sprite material.
+         *
+         * @param {Object} [parameters] - An object with one or more properties
+         * defining the material's appearance. Any property of the material
+         * (including any property from inherited materials) can be passed
+         * in here. Color values can be passed any type of value accepted
+         * by {@link Color#set}.
+         */
+        constructor(parameters) {
+          super();
+          this.isSpriteMaterial = true;
+          this.type = "SpriteMaterial";
+          this.color = new Color(16777215);
+          this.map = null;
+          this.alphaMap = null;
+          this.rotation = 0;
+          this.sizeAttenuation = true;
+          this.transparent = true;
+          this.fog = true;
+          this.setValues(parameters);
+        }
+        copy(source) {
+          super.copy(source);
+          this.color.copy(source.color);
+          this.map = source.map;
+          this.alphaMap = source.alphaMap;
+          this.rotation = source.rotation;
+          this.sizeAttenuation = source.sizeAttenuation;
+          this.fog = source.fog;
+          return this;
+        }
+      };
+      _intersectPoint = /* @__PURE__ */ new Vector3();
+      _worldScale = /* @__PURE__ */ new Vector3();
+      _mvPosition = /* @__PURE__ */ new Vector3();
+      _alignedPosition = /* @__PURE__ */ new Vector2();
+      _rotatedPosition = /* @__PURE__ */ new Vector2();
+      _viewWorldMatrix = /* @__PURE__ */ new Matrix4();
+      _vA$1 = /* @__PURE__ */ new Vector3();
+      _vB$1 = /* @__PURE__ */ new Vector3();
+      _vC$1 = /* @__PURE__ */ new Vector3();
+      _uvA = /* @__PURE__ */ new Vector2();
+      _uvB = /* @__PURE__ */ new Vector2();
+      _uvC = /* @__PURE__ */ new Vector2();
+      Sprite = class extends Object3D {
+        /**
+         * Constructs a new sprite.
+         *
+         * @param {(SpriteMaterial|SpriteNodeMaterial)} [material] - The sprite material.
+         */
+        constructor(material = new SpriteMaterial()) {
+          super();
+          this.isSprite = true;
+          this.type = "Sprite";
+          if (_geometry === void 0) {
+            _geometry = new BufferGeometry();
+            const float32Array = new Float32Array([
+              -0.5,
+              -0.5,
+              0,
+              0,
+              0,
+              0.5,
+              -0.5,
+              0,
+              1,
+              0,
+              0.5,
+              0.5,
+              0,
+              1,
+              1,
+              -0.5,
+              0.5,
+              0,
+              0,
+              1
+            ]);
+            const interleavedBuffer = new InterleavedBuffer(float32Array, 5);
+            _geometry.setIndex([0, 1, 2, 0, 2, 3]);
+            _geometry.setAttribute("position", new InterleavedBufferAttribute(interleavedBuffer, 3, 0, false));
+            _geometry.setAttribute("uv", new InterleavedBufferAttribute(interleavedBuffer, 2, 3, false));
+          }
+          this.geometry = _geometry;
+          this.material = material;
+          this.center = new Vector2(0.5, 0.5);
+          this.count = 1;
+        }
+        /**
+         * Returns `true` if this sprite intersects the given frustum.
+         *
+         * @param {Frustum|FrustumArray} frustum - The frustum to test.
+         * @return {boolean} Whether this sprite intersects the given frustum or not.
+         */
+        intersectsFrustum(frustum) {
+          return frustum.intersectsSprite(this);
+        }
+        /**
+         * Computes intersection points between a casted ray and this sprite.
+         *
+         * @param {Raycaster} raycaster - The raycaster.
+         * @param {Array<Object>} intersects - The target array that holds the intersection points.
+         */
+        raycast(raycaster, intersects) {
+          if (raycaster.camera === null) {
+            error('Sprite: "Raycaster.camera" needs to be set in order to raycast against sprites.');
+          }
+          _worldScale.setFromMatrixScale(this.matrixWorld);
+          _viewWorldMatrix.copy(raycaster.camera.matrixWorld);
+          this.modelViewMatrix.multiplyMatrices(raycaster.camera.matrixWorldInverse, this.matrixWorld);
+          _mvPosition.setFromMatrixPosition(this.modelViewMatrix);
+          if (raycaster.camera.isPerspectiveCamera && this.material.sizeAttenuation === false) {
+            _worldScale.multiplyScalar(-_mvPosition.z);
+          }
+          const rotation = this.material.rotation;
+          let sin, cos;
+          if (rotation !== 0) {
+            cos = Math.cos(rotation);
+            sin = Math.sin(rotation);
+          }
+          const center = this.center;
+          transformVertex(_vA$1.set(-0.5, -0.5, 0), _mvPosition, center, _worldScale, sin, cos);
+          transformVertex(_vB$1.set(0.5, -0.5, 0), _mvPosition, center, _worldScale, sin, cos);
+          transformVertex(_vC$1.set(0.5, 0.5, 0), _mvPosition, center, _worldScale, sin, cos);
+          _uvA.set(0, 0);
+          _uvB.set(1, 0);
+          _uvC.set(1, 1);
+          let intersect = raycaster.ray.intersectTriangle(_vA$1, _vB$1, _vC$1, false, _intersectPoint);
+          if (intersect === null) {
+            transformVertex(_vB$1.set(-0.5, 0.5, 0), _mvPosition, center, _worldScale, sin, cos);
+            _uvB.set(0, 1);
+            intersect = raycaster.ray.intersectTriangle(_vA$1, _vC$1, _vB$1, false, _intersectPoint);
+            if (intersect === null) {
+              return;
+            }
+          }
+          const distance = raycaster.ray.origin.distanceTo(_intersectPoint);
+          if (distance < raycaster.near || distance > raycaster.far) return;
+          intersects.push({
+            distance,
+            point: _intersectPoint.clone(),
+            uv: Triangle.getInterpolation(_intersectPoint, _vA$1, _vB$1, _vC$1, _uvA, _uvB, _uvC, new Vector2()),
+            face: null,
+            object: this
+          });
+        }
+        copy(source, recursive) {
+          super.copy(source, recursive);
+          if (source.center !== void 0) this.center.copy(source.center);
+          this.material = source.material;
+          return this;
+        }
+        toJSON(meta) {
+          const data = super.toJSON(meta);
+          data.object.center = this.center.toArray();
+          return data;
         }
       };
       _vector$7 = /* @__PURE__ */ new Vector3();
@@ -13906,6 +15000,1086 @@
           return new _ConeGeometry(data.radius, data.height, data.radialSegments, data.heightSegments, data.openEnded, data.thetaStart, data.thetaLength);
         }
       };
+      Curve = class {
+        /**
+         * Constructs a new curve.
+         */
+        constructor() {
+          this.type = "Curve";
+          this.arcLengthDivisions = 200;
+          this.needsUpdate = false;
+          this.cacheArcLengths = null;
+        }
+        /**
+         * This method returns a vector in 2D or 3D space (depending on the curve definition)
+         * for the given interpolation factor.
+         *
+         * @abstract
+         * @param {number} t - A interpolation factor representing a position on the curve. Must be in the range `[0,1]`.
+         * @param {(Vector2|Vector3)} [optionalTarget] - The optional target vector the result is written to.
+         * @return {(Vector2|Vector3)} The position on the curve. It can be a 2D or 3D vector depending on the curve definition.
+         */
+        getPoint() {
+          warn("Curve: .getPoint() not implemented.");
+        }
+        /**
+         * This method returns a vector in 2D or 3D space (depending on the curve definition)
+         * for the given interpolation factor. Unlike {@link Curve#getPoint}, this method honors the length
+         * of the curve which equidistant samples.
+         *
+         * @param {number} u - A interpolation factor representing a position on the curve. Must be in the range `[0,1]`.
+         * @param {(Vector2|Vector3)} [optionalTarget] - The optional target vector the result is written to.
+         * @return {(Vector2|Vector3)} The position on the curve. It can be a 2D or 3D vector depending on the curve definition.
+         */
+        getPointAt(u, optionalTarget) {
+          const t = this.getUtoTmapping(u);
+          return this.getPoint(t, optionalTarget);
+        }
+        /**
+         * This method samples the curve via {@link Curve#getPoint} and returns an array of points representing
+         * the curve shape.
+         *
+         * @param {number} [divisions=5] - The number of divisions.
+         * @return {Array<(Vector2|Vector3)>} An array holding the sampled curve values. The number of points is `divisions + 1`.
+         */
+        getPoints(divisions = 5) {
+          const points = [];
+          for (let d = 0; d <= divisions; d++) {
+            points.push(this.getPoint(d / divisions));
+          }
+          return points;
+        }
+        // Get sequence of points using getPointAt( u )
+        /**
+         * This method samples the curve via {@link Curve#getPointAt} and returns an array of points representing
+         * the curve shape. Unlike {@link Curve#getPoints}, this method returns equi-spaced points across the entire
+         * curve.
+         *
+         * @param {number} [divisions=5] - The number of divisions.
+         * @return {Array<(Vector2|Vector3)>} An array holding the sampled curve values. The number of points is `divisions + 1`.
+         */
+        getSpacedPoints(divisions = 5) {
+          const points = [];
+          for (let d = 0; d <= divisions; d++) {
+            points.push(this.getPointAt(d / divisions));
+          }
+          return points;
+        }
+        /**
+         * Returns the total arc length of the curve.
+         *
+         * @return {number} The length of the curve.
+         */
+        getLength() {
+          const lengths = this.getLengths();
+          return lengths[lengths.length - 1];
+        }
+        /**
+         * Returns an array of cumulative segment lengths of the curve.
+         *
+         * @param {number} [divisions=this.arcLengthDivisions] - The number of divisions.
+         * @return {Array<number>} An array holding the cumulative segment lengths.
+         */
+        getLengths(divisions = this.arcLengthDivisions) {
+          if (this.cacheArcLengths && this.cacheArcLengths.length === divisions + 1 && !this.needsUpdate) {
+            return this.cacheArcLengths;
+          }
+          this.needsUpdate = false;
+          const cache = [];
+          let current2, last2 = this.getPoint(0);
+          let sum = 0;
+          cache.push(0);
+          for (let p = 1; p <= divisions; p++) {
+            current2 = this.getPoint(p / divisions);
+            sum += current2.distanceTo(last2);
+            cache.push(sum);
+            last2 = current2;
+          }
+          this.cacheArcLengths = cache;
+          return cache;
+        }
+        /**
+         * Update the cumulative segment distance cache. The method must be called
+         * every time curve parameters are changed. If an updated curve is part of a
+         * composed curve like {@link CurvePath}, this method must be called on the
+         * composed curve, too.
+         */
+        updateArcLengths() {
+          this.needsUpdate = true;
+          this.getLengths();
+        }
+        /**
+         * Given an interpolation factor in the range `[0,1]`, this method returns an updated
+         * interpolation factor in the same range that can be ued to sample equidistant points
+         * from a curve.
+         *
+         * @param {number} u - The interpolation factor.
+         * @param {?number} distance - An optional distance on the curve.
+         * @return {number} The updated interpolation factor.
+         */
+        getUtoTmapping(u, distance = null) {
+          const arcLengths = this.getLengths();
+          let i = 0;
+          const il = arcLengths.length;
+          let targetArcLength;
+          if (distance) {
+            targetArcLength = distance;
+          } else {
+            targetArcLength = u * arcLengths[il - 1];
+          }
+          let low = 0, high = il - 1, comparison;
+          while (low <= high) {
+            i = Math.floor(low + (high - low) / 2);
+            comparison = arcLengths[i] - targetArcLength;
+            if (comparison < 0) {
+              low = i + 1;
+            } else if (comparison > 0) {
+              high = i - 1;
+            } else {
+              high = i;
+              break;
+            }
+          }
+          i = high;
+          if (arcLengths[i] === targetArcLength) {
+            return i / (il - 1);
+          }
+          const lengthBefore = arcLengths[i];
+          const lengthAfter = arcLengths[i + 1];
+          const segmentLength = lengthAfter - lengthBefore;
+          const segmentFraction = (targetArcLength - lengthBefore) / segmentLength;
+          const t = (i + segmentFraction) / (il - 1);
+          return t;
+        }
+        /**
+         * Returns a unit vector tangent for the given interpolation factor.
+         * If the derived curve does not implement its tangent derivation,
+         * two points a small delta apart will be used to find its gradient
+         * which seems to give a reasonable approximation.
+         *
+         * @param {number} t - The interpolation factor.
+         * @param {(Vector2|Vector3)} [optionalTarget] - The optional target vector the result is written to.
+         * @return {(Vector2|Vector3)} The tangent vector.
+         */
+        getTangent(t, optionalTarget) {
+          const delta = 1e-4;
+          let t1 = t - delta;
+          let t2 = t + delta;
+          if (t1 < 0) t1 = 0;
+          if (t2 > 1) t2 = 1;
+          const pt1 = this.getPoint(t1);
+          const pt2 = this.getPoint(t2);
+          const tangent = optionalTarget || (pt1.isVector2 ? new Vector2() : new Vector3());
+          tangent.copy(pt2).sub(pt1).normalize();
+          return tangent;
+        }
+        /**
+         * Same as {@link Curve#getTangent} but with equidistant samples.
+         *
+         * @param {number} u - The interpolation factor.
+         * @param {(Vector2|Vector3)} [optionalTarget] - The optional target vector the result is written to.
+         * @return {(Vector2|Vector3)} The tangent vector.
+         * @see {@link Curve#getPointAt}
+         */
+        getTangentAt(u, optionalTarget) {
+          const t = this.getUtoTmapping(u);
+          return this.getTangent(t, optionalTarget);
+        }
+        /**
+         * Generates the Frenet Frames. Requires a curve definition in 3D space. Used
+         * in geometries like {@link TubeGeometry} or {@link ExtrudeGeometry}.
+         *
+         * @param {number} segments - The number of segments.
+         * @param {boolean} [closed=false] - Whether the curve is closed or not.
+         * @return {{tangents: Array<Vector3>, normals: Array<Vector3>, binormals: Array<Vector3>}} The Frenet Frames.
+         */
+        computeFrenetFrames(segments, closed = false) {
+          const normal = new Vector3();
+          const tangents = [];
+          const normals = [];
+          const binormals = [];
+          const vec = new Vector3();
+          const mat = new Matrix4();
+          for (let i = 0; i <= segments; i++) {
+            const u = i / segments;
+            tangents[i] = this.getTangentAt(u, new Vector3());
+          }
+          normals[0] = new Vector3();
+          binormals[0] = new Vector3();
+          let min = Number.MAX_VALUE;
+          const tx = Math.abs(tangents[0].x);
+          const ty = Math.abs(tangents[0].y);
+          const tz = Math.abs(tangents[0].z);
+          if (tx <= min) {
+            min = tx;
+            normal.set(1, 0, 0);
+          }
+          if (ty <= min) {
+            min = ty;
+            normal.set(0, 1, 0);
+          }
+          if (tz <= min) {
+            normal.set(0, 0, 1);
+          }
+          vec.crossVectors(tangents[0], normal).normalize();
+          normals[0].crossVectors(tangents[0], vec);
+          binormals[0].crossVectors(tangents[0], normals[0]);
+          for (let i = 1; i <= segments; i++) {
+            normals[i] = normals[i - 1].clone();
+            binormals[i] = binormals[i - 1].clone();
+            vec.crossVectors(tangents[i - 1], tangents[i]);
+            if (vec.length() > Number.EPSILON) {
+              vec.normalize();
+              const theta = Math.acos(clamp2(tangents[i - 1].dot(tangents[i]), -1, 1));
+              normals[i].applyMatrix4(mat.makeRotationAxis(vec, theta));
+            }
+            binormals[i].crossVectors(tangents[i], normals[i]);
+          }
+          if (closed === true) {
+            let theta = Math.acos(clamp2(normals[0].dot(normals[segments]), -1, 1));
+            theta /= segments;
+            if (tangents[0].dot(vec.crossVectors(normals[0], normals[segments])) > 0) {
+              theta = -theta;
+            }
+            for (let i = 1; i <= segments; i++) {
+              normals[i].applyMatrix4(mat.makeRotationAxis(tangents[i], theta * i));
+              binormals[i].crossVectors(tangents[i], normals[i]);
+            }
+          }
+          return {
+            tangents,
+            normals,
+            binormals
+          };
+        }
+        /**
+         * Returns a new curve with copied values from this instance.
+         *
+         * @return {Curve} A clone of this instance.
+         */
+        clone() {
+          return new this.constructor().copy(this);
+        }
+        /**
+         * Copies the values of the given curve to this instance.
+         *
+         * @param {Curve} source - The curve to copy.
+         * @return {Curve} A reference to this curve.
+         */
+        copy(source) {
+          this.arcLengthDivisions = source.arcLengthDivisions;
+          this.cacheArcLengths = null;
+          return this;
+        }
+        /**
+         * Serializes the curve into JSON.
+         *
+         * @return {Object} A JSON object representing the serialized curve.
+         * @see {@link ObjectLoader#parse}
+         */
+        toJSON() {
+          const data = {
+            metadata: {
+              version: 4.7,
+              type: "Curve",
+              generator: "Curve.toJSON"
+            }
+          };
+          data.arcLengthDivisions = this.arcLengthDivisions;
+          data.type = this.type;
+          return data;
+        }
+        /**
+         * Deserializes the curve from the given JSON.
+         *
+         * @param {Object} json - The JSON holding the serialized curve.
+         * @return {Curve} A reference to this curve.
+         */
+        fromJSON(json) {
+          this.arcLengthDivisions = json.arcLengthDivisions;
+          this.cacheArcLengths = null;
+          return this;
+        }
+      };
+      EllipseCurve = class extends Curve {
+        /**
+         * Constructs a new ellipse curve.
+         *
+         * @param {number} [aX=0] - The X center of the ellipse.
+         * @param {number} [aY=0] - The Y center of the ellipse.
+         * @param {number} [xRadius=1] - The radius of the ellipse in the x direction.
+         * @param {number} [yRadius=1] - The radius of the ellipse in the y direction.
+         * @param {number} [aStartAngle=0] - The start angle of the curve in radians starting from the positive X axis.
+         * @param {number} [aEndAngle=Math.PI*2] - The end angle of the curve in radians starting from the positive X axis.
+         * @param {boolean} [aClockwise=false] - Whether the ellipse is drawn clockwise or not.
+         * @param {number} [aRotation=0] - The rotation angle of the ellipse in radians, counterclockwise from the positive X axis.
+         */
+        constructor(aX = 0, aY = 0, xRadius = 1, yRadius = 1, aStartAngle = 0, aEndAngle = Math.PI * 2, aClockwise = false, aRotation = 0) {
+          super();
+          this.isEllipseCurve = true;
+          this.type = "EllipseCurve";
+          this.aX = aX;
+          this.aY = aY;
+          this.xRadius = xRadius;
+          this.yRadius = yRadius;
+          this.aStartAngle = aStartAngle;
+          this.aEndAngle = aEndAngle;
+          this.aClockwise = aClockwise;
+          this.aRotation = aRotation;
+        }
+        /**
+         * Returns a point on the curve.
+         *
+         * @param {number} t - A interpolation factor representing a position on the curve. Must be in the range `[0,1]`.
+         * @param {Vector2} [optionalTarget] - The optional target vector the result is written to.
+         * @return {Vector2} The position on the curve.
+         */
+        getPoint(t, optionalTarget = new Vector2()) {
+          const point = optionalTarget;
+          const twoPi = Math.PI * 2;
+          let deltaAngle = this.aEndAngle - this.aStartAngle;
+          const samePoints = Math.abs(deltaAngle) < Number.EPSILON;
+          while (deltaAngle < 0) deltaAngle += twoPi;
+          while (deltaAngle > twoPi) deltaAngle -= twoPi;
+          if (deltaAngle < Number.EPSILON) {
+            if (samePoints) {
+              deltaAngle = 0;
+            } else {
+              deltaAngle = twoPi;
+            }
+          }
+          if (this.aClockwise === true && !samePoints) {
+            if (deltaAngle === twoPi) {
+              deltaAngle = -twoPi;
+            } else {
+              deltaAngle = deltaAngle - twoPi;
+            }
+          }
+          const angle = this.aStartAngle + t * deltaAngle;
+          let x = this.aX + this.xRadius * Math.cos(angle);
+          let y = this.aY + this.yRadius * Math.sin(angle);
+          if (this.aRotation !== 0) {
+            const cos = Math.cos(this.aRotation);
+            const sin = Math.sin(this.aRotation);
+            const tx = x - this.aX;
+            const ty = y - this.aY;
+            x = tx * cos - ty * sin + this.aX;
+            y = tx * sin + ty * cos + this.aY;
+          }
+          return point.set(x, y);
+        }
+        copy(source) {
+          super.copy(source);
+          this.aX = source.aX;
+          this.aY = source.aY;
+          this.xRadius = source.xRadius;
+          this.yRadius = source.yRadius;
+          this.aStartAngle = source.aStartAngle;
+          this.aEndAngle = source.aEndAngle;
+          this.aClockwise = source.aClockwise;
+          this.aRotation = source.aRotation;
+          return this;
+        }
+        toJSON() {
+          const data = super.toJSON();
+          data.aX = this.aX;
+          data.aY = this.aY;
+          data.xRadius = this.xRadius;
+          data.yRadius = this.yRadius;
+          data.aStartAngle = this.aStartAngle;
+          data.aEndAngle = this.aEndAngle;
+          data.aClockwise = this.aClockwise;
+          data.aRotation = this.aRotation;
+          return data;
+        }
+        fromJSON(json) {
+          super.fromJSON(json);
+          this.aX = json.aX;
+          this.aY = json.aY;
+          this.xRadius = json.xRadius;
+          this.yRadius = json.yRadius;
+          this.aStartAngle = json.aStartAngle;
+          this.aEndAngle = json.aEndAngle;
+          this.aClockwise = json.aClockwise;
+          this.aRotation = json.aRotation;
+          return this;
+        }
+      };
+      ArcCurve = class extends EllipseCurve {
+        /**
+         * Constructs a new arc curve.
+         *
+         * @param {number} [aX=0] - The X center of the ellipse.
+         * @param {number} [aY=0] - The Y center of the ellipse.
+         * @param {number} [aRadius=1] - The radius of the ellipse in the x direction.
+         * @param {number} [aStartAngle=0] - The start angle of the curve in radians starting from the positive X axis.
+         * @param {number} [aEndAngle=Math.PI*2] - The end angle of the curve in radians starting from the positive X axis.
+         * @param {boolean} [aClockwise=false] - Whether the ellipse is drawn clockwise or not.
+         */
+        constructor(aX, aY, aRadius, aStartAngle, aEndAngle, aClockwise) {
+          super(aX, aY, aRadius, aRadius, aStartAngle, aEndAngle, aClockwise);
+          this.isArcCurve = true;
+          this.type = "ArcCurve";
+        }
+      };
+      tmp = /* @__PURE__ */ new Vector3();
+      tmp2 = /* @__PURE__ */ new Vector3();
+      px = /* @__PURE__ */ new CubicPoly();
+      py = /* @__PURE__ */ new CubicPoly();
+      pz = /* @__PURE__ */ new CubicPoly();
+      CatmullRomCurve3 = class extends Curve {
+        /**
+         * Constructs a new Catmull-Rom curve.
+         *
+         * @param {Array<Vector3>} [points] - An array of 3D points defining the curve.
+         * @param {boolean} [closed=false] - Whether the curve is closed or not.
+         * @param {('centripetal'|'chordal'|'catmullrom')} [curveType='centripetal'] - The curve type.
+         * @param {number} [tension=0.5] - Tension of the curve.
+         */
+        constructor(points = [], closed = false, curveType = "centripetal", tension = 0.5) {
+          super();
+          this.isCatmullRomCurve3 = true;
+          this.type = "CatmullRomCurve3";
+          this.points = points;
+          this.closed = closed;
+          this.curveType = curveType;
+          this.tension = tension;
+        }
+        /**
+         * Returns a point on the curve.
+         *
+         * @param {number} t - A interpolation factor representing a position on the curve. Must be in the range `[0,1]`.
+         * @param {Vector3} [optionalTarget] - The optional target vector the result is written to.
+         * @return {Vector3} The position on the curve.
+         */
+        getPoint(t, optionalTarget = new Vector3()) {
+          const point = optionalTarget;
+          const points = this.points;
+          const l = points.length;
+          const p = (l - (this.closed ? 0 : 1)) * t;
+          let intPoint = Math.floor(p);
+          let weight = p - intPoint;
+          if (this.closed) {
+            intPoint += intPoint > 0 ? 0 : (Math.floor(Math.abs(intPoint) / l) + 1) * l;
+          } else if (weight === 0 && intPoint === l - 1) {
+            intPoint = l - 2;
+            weight = 1;
+          }
+          let p0, p3;
+          if (this.closed || intPoint > 0) {
+            p0 = points[(intPoint - 1) % l];
+          } else {
+            tmp2.subVectors(points[0], points[1]).add(points[0]);
+            p0 = tmp2;
+          }
+          const p1 = points[intPoint % l];
+          const p2 = points[(intPoint + 1) % l];
+          if (this.closed || intPoint + 2 < l) {
+            p3 = points[(intPoint + 2) % l];
+          } else {
+            tmp.subVectors(points[l - 1], points[l - 2]).add(points[l - 1]);
+            p3 = tmp;
+          }
+          if (this.curveType === "centripetal" || this.curveType === "chordal") {
+            const pow = this.curveType === "chordal" ? 0.5 : 0.25;
+            let dt0 = Math.pow(p0.distanceToSquared(p1), pow);
+            let dt1 = Math.pow(p1.distanceToSquared(p2), pow);
+            let dt2 = Math.pow(p2.distanceToSquared(p3), pow);
+            if (dt1 < 1e-4) dt1 = 1;
+            if (dt0 < 1e-4) dt0 = dt1;
+            if (dt2 < 1e-4) dt2 = dt1;
+            px.initNonuniformCatmullRom(p0.x, p1.x, p2.x, p3.x, dt0, dt1, dt2);
+            py.initNonuniformCatmullRom(p0.y, p1.y, p2.y, p3.y, dt0, dt1, dt2);
+            pz.initNonuniformCatmullRom(p0.z, p1.z, p2.z, p3.z, dt0, dt1, dt2);
+          } else if (this.curveType === "catmullrom") {
+            px.initCatmullRom(p0.x, p1.x, p2.x, p3.x, this.tension);
+            py.initCatmullRom(p0.y, p1.y, p2.y, p3.y, this.tension);
+            pz.initCatmullRom(p0.z, p1.z, p2.z, p3.z, this.tension);
+          }
+          point.set(
+            px.calc(weight),
+            py.calc(weight),
+            pz.calc(weight)
+          );
+          return point;
+        }
+        copy(source) {
+          super.copy(source);
+          this.points = [];
+          for (let i = 0, l = source.points.length; i < l; i++) {
+            const point = source.points[i];
+            this.points.push(point.clone());
+          }
+          this.closed = source.closed;
+          this.curveType = source.curveType;
+          this.tension = source.tension;
+          return this;
+        }
+        toJSON() {
+          const data = super.toJSON();
+          data.points = [];
+          for (let i = 0, l = this.points.length; i < l; i++) {
+            const point = this.points[i];
+            data.points.push(point.toArray());
+          }
+          data.closed = this.closed;
+          data.curveType = this.curveType;
+          data.tension = this.tension;
+          return data;
+        }
+        fromJSON(json) {
+          super.fromJSON(json);
+          this.points = [];
+          for (let i = 0, l = json.points.length; i < l; i++) {
+            const point = json.points[i];
+            this.points.push(new Vector3().fromArray(point));
+          }
+          this.closed = json.closed;
+          this.curveType = json.curveType;
+          this.tension = json.tension;
+          return this;
+        }
+      };
+      CubicBezierCurve = class extends Curve {
+        /**
+         * Constructs a new Cubic Bezier curve.
+         *
+         * @param {Vector2} [v0] - The start point.
+         * @param {Vector2} [v1] - The first control point.
+         * @param {Vector2} [v2] - The second control point.
+         * @param {Vector2} [v3] - The end point.
+         */
+        constructor(v0 = new Vector2(), v1 = new Vector2(), v2 = new Vector2(), v3 = new Vector2()) {
+          super();
+          this.isCubicBezierCurve = true;
+          this.type = "CubicBezierCurve";
+          this.v0 = v0;
+          this.v1 = v1;
+          this.v2 = v2;
+          this.v3 = v3;
+        }
+        /**
+         * Returns a point on the curve.
+         *
+         * @param {number} t - A interpolation factor representing a position on the curve. Must be in the range `[0,1]`.
+         * @param {Vector2} [optionalTarget] - The optional target vector the result is written to.
+         * @return {Vector2} The position on the curve.
+         */
+        getPoint(t, optionalTarget = new Vector2()) {
+          const point = optionalTarget;
+          const v0 = this.v0, v1 = this.v1, v2 = this.v2, v3 = this.v3;
+          point.set(
+            CubicBezier(t, v0.x, v1.x, v2.x, v3.x),
+            CubicBezier(t, v0.y, v1.y, v2.y, v3.y)
+          );
+          return point;
+        }
+        copy(source) {
+          super.copy(source);
+          this.v0.copy(source.v0);
+          this.v1.copy(source.v1);
+          this.v2.copy(source.v2);
+          this.v3.copy(source.v3);
+          return this;
+        }
+        toJSON() {
+          const data = super.toJSON();
+          data.v0 = this.v0.toArray();
+          data.v1 = this.v1.toArray();
+          data.v2 = this.v2.toArray();
+          data.v3 = this.v3.toArray();
+          return data;
+        }
+        fromJSON(json) {
+          super.fromJSON(json);
+          this.v0.fromArray(json.v0);
+          this.v1.fromArray(json.v1);
+          this.v2.fromArray(json.v2);
+          this.v3.fromArray(json.v3);
+          return this;
+        }
+      };
+      CubicBezierCurve3 = class extends Curve {
+        /**
+         * Constructs a new Cubic Bezier curve.
+         *
+         * @param {Vector3} [v0] - The start point.
+         * @param {Vector3} [v1] - The first control point.
+         * @param {Vector3} [v2] - The second control point.
+         * @param {Vector3} [v3] - The end point.
+         */
+        constructor(v0 = new Vector3(), v1 = new Vector3(), v2 = new Vector3(), v3 = new Vector3()) {
+          super();
+          this.isCubicBezierCurve3 = true;
+          this.type = "CubicBezierCurve3";
+          this.v0 = v0;
+          this.v1 = v1;
+          this.v2 = v2;
+          this.v3 = v3;
+        }
+        /**
+         * Returns a point on the curve.
+         *
+         * @param {number} t - A interpolation factor representing a position on the curve. Must be in the range `[0,1]`.
+         * @param {Vector3} [optionalTarget] - The optional target vector the result is written to.
+         * @return {Vector3} The position on the curve.
+         */
+        getPoint(t, optionalTarget = new Vector3()) {
+          const point = optionalTarget;
+          const v0 = this.v0, v1 = this.v1, v2 = this.v2, v3 = this.v3;
+          point.set(
+            CubicBezier(t, v0.x, v1.x, v2.x, v3.x),
+            CubicBezier(t, v0.y, v1.y, v2.y, v3.y),
+            CubicBezier(t, v0.z, v1.z, v2.z, v3.z)
+          );
+          return point;
+        }
+        copy(source) {
+          super.copy(source);
+          this.v0.copy(source.v0);
+          this.v1.copy(source.v1);
+          this.v2.copy(source.v2);
+          this.v3.copy(source.v3);
+          return this;
+        }
+        toJSON() {
+          const data = super.toJSON();
+          data.v0 = this.v0.toArray();
+          data.v1 = this.v1.toArray();
+          data.v2 = this.v2.toArray();
+          data.v3 = this.v3.toArray();
+          return data;
+        }
+        fromJSON(json) {
+          super.fromJSON(json);
+          this.v0.fromArray(json.v0);
+          this.v1.fromArray(json.v1);
+          this.v2.fromArray(json.v2);
+          this.v3.fromArray(json.v3);
+          return this;
+        }
+      };
+      LineCurve = class extends Curve {
+        /**
+         * Constructs a new line curve.
+         *
+         * @param {Vector2} [v1] - The start point.
+         * @param {Vector2} [v2] - The end point.
+         */
+        constructor(v1 = new Vector2(), v2 = new Vector2()) {
+          super();
+          this.isLineCurve = true;
+          this.type = "LineCurve";
+          this.v1 = v1;
+          this.v2 = v2;
+        }
+        /**
+         * Returns a point on the line.
+         *
+         * @param {number} t - A interpolation factor representing a position on the line. Must be in the range `[0,1]`.
+         * @param {Vector2} [optionalTarget] - The optional target vector the result is written to.
+         * @return {Vector2} The position on the line.
+         */
+        getPoint(t, optionalTarget = new Vector2()) {
+          const point = optionalTarget;
+          if (t === 1) {
+            point.copy(this.v2);
+          } else {
+            point.copy(this.v2).sub(this.v1);
+            point.multiplyScalar(t).add(this.v1);
+          }
+          return point;
+        }
+        // Line curve is linear, so we can overwrite default getPointAt
+        getPointAt(u, optionalTarget) {
+          return this.getPoint(u, optionalTarget);
+        }
+        getTangent(t, optionalTarget = new Vector2()) {
+          return optionalTarget.subVectors(this.v2, this.v1).normalize();
+        }
+        getTangentAt(u, optionalTarget) {
+          return this.getTangent(u, optionalTarget);
+        }
+        copy(source) {
+          super.copy(source);
+          this.v1.copy(source.v1);
+          this.v2.copy(source.v2);
+          return this;
+        }
+        toJSON() {
+          const data = super.toJSON();
+          data.v1 = this.v1.toArray();
+          data.v2 = this.v2.toArray();
+          return data;
+        }
+        fromJSON(json) {
+          super.fromJSON(json);
+          this.v1.fromArray(json.v1);
+          this.v2.fromArray(json.v2);
+          return this;
+        }
+      };
+      LineCurve3 = class extends Curve {
+        /**
+         * Constructs a new line curve.
+         *
+         * @param {Vector3} [v1] - The start point.
+         * @param {Vector3} [v2] - The end point.
+         */
+        constructor(v1 = new Vector3(), v2 = new Vector3()) {
+          super();
+          this.isLineCurve3 = true;
+          this.type = "LineCurve3";
+          this.v1 = v1;
+          this.v2 = v2;
+        }
+        /**
+         * Returns a point on the line.
+         *
+         * @param {number} t - A interpolation factor representing a position on the line. Must be in the range `[0,1]`.
+         * @param {Vector3} [optionalTarget] - The optional target vector the result is written to.
+         * @return {Vector3} The position on the line.
+         */
+        getPoint(t, optionalTarget = new Vector3()) {
+          const point = optionalTarget;
+          if (t === 1) {
+            point.copy(this.v2);
+          } else {
+            point.copy(this.v2).sub(this.v1);
+            point.multiplyScalar(t).add(this.v1);
+          }
+          return point;
+        }
+        // Line curve is linear, so we can overwrite default getPointAt
+        getPointAt(u, optionalTarget) {
+          return this.getPoint(u, optionalTarget);
+        }
+        getTangent(t, optionalTarget = new Vector3()) {
+          return optionalTarget.subVectors(this.v2, this.v1).normalize();
+        }
+        getTangentAt(u, optionalTarget) {
+          return this.getTangent(u, optionalTarget);
+        }
+        copy(source) {
+          super.copy(source);
+          this.v1.copy(source.v1);
+          this.v2.copy(source.v2);
+          return this;
+        }
+        toJSON() {
+          const data = super.toJSON();
+          data.v1 = this.v1.toArray();
+          data.v2 = this.v2.toArray();
+          return data;
+        }
+        fromJSON(json) {
+          super.fromJSON(json);
+          this.v1.fromArray(json.v1);
+          this.v2.fromArray(json.v2);
+          return this;
+        }
+      };
+      QuadraticBezierCurve = class extends Curve {
+        /**
+         * Constructs a new Quadratic Bezier curve.
+         *
+         * @param {Vector2} [v0] - The start point.
+         * @param {Vector2} [v1] - The control point.
+         * @param {Vector2} [v2] - The end point.
+         */
+        constructor(v0 = new Vector2(), v1 = new Vector2(), v2 = new Vector2()) {
+          super();
+          this.isQuadraticBezierCurve = true;
+          this.type = "QuadraticBezierCurve";
+          this.v0 = v0;
+          this.v1 = v1;
+          this.v2 = v2;
+        }
+        /**
+         * Returns a point on the curve.
+         *
+         * @param {number} t - A interpolation factor representing a position on the curve. Must be in the range `[0,1]`.
+         * @param {Vector2} [optionalTarget] - The optional target vector the result is written to.
+         * @return {Vector2} The position on the curve.
+         */
+        getPoint(t, optionalTarget = new Vector2()) {
+          const point = optionalTarget;
+          const v0 = this.v0, v1 = this.v1, v2 = this.v2;
+          point.set(
+            QuadraticBezier(t, v0.x, v1.x, v2.x),
+            QuadraticBezier(t, v0.y, v1.y, v2.y)
+          );
+          return point;
+        }
+        copy(source) {
+          super.copy(source);
+          this.v0.copy(source.v0);
+          this.v1.copy(source.v1);
+          this.v2.copy(source.v2);
+          return this;
+        }
+        toJSON() {
+          const data = super.toJSON();
+          data.v0 = this.v0.toArray();
+          data.v1 = this.v1.toArray();
+          data.v2 = this.v2.toArray();
+          return data;
+        }
+        fromJSON(json) {
+          super.fromJSON(json);
+          this.v0.fromArray(json.v0);
+          this.v1.fromArray(json.v1);
+          this.v2.fromArray(json.v2);
+          return this;
+        }
+      };
+      QuadraticBezierCurve3 = class extends Curve {
+        /**
+         * Constructs a new Quadratic Bezier curve.
+         *
+         * @param {Vector3} [v0] - The start point.
+         * @param {Vector3} [v1] - The control point.
+         * @param {Vector3} [v2] - The end point.
+         */
+        constructor(v0 = new Vector3(), v1 = new Vector3(), v2 = new Vector3()) {
+          super();
+          this.isQuadraticBezierCurve3 = true;
+          this.type = "QuadraticBezierCurve3";
+          this.v0 = v0;
+          this.v1 = v1;
+          this.v2 = v2;
+        }
+        /**
+         * Returns a point on the curve.
+         *
+         * @param {number} t - A interpolation factor representing a position on the curve. Must be in the range `[0,1]`.
+         * @param {Vector3} [optionalTarget] - The optional target vector the result is written to.
+         * @return {Vector3} The position on the curve.
+         */
+        getPoint(t, optionalTarget = new Vector3()) {
+          const point = optionalTarget;
+          const v0 = this.v0, v1 = this.v1, v2 = this.v2;
+          point.set(
+            QuadraticBezier(t, v0.x, v1.x, v2.x),
+            QuadraticBezier(t, v0.y, v1.y, v2.y),
+            QuadraticBezier(t, v0.z, v1.z, v2.z)
+          );
+          return point;
+        }
+        copy(source) {
+          super.copy(source);
+          this.v0.copy(source.v0);
+          this.v1.copy(source.v1);
+          this.v2.copy(source.v2);
+          return this;
+        }
+        toJSON() {
+          const data = super.toJSON();
+          data.v0 = this.v0.toArray();
+          data.v1 = this.v1.toArray();
+          data.v2 = this.v2.toArray();
+          return data;
+        }
+        fromJSON(json) {
+          super.fromJSON(json);
+          this.v0.fromArray(json.v0);
+          this.v1.fromArray(json.v1);
+          this.v2.fromArray(json.v2);
+          return this;
+        }
+      };
+      SplineCurve = class extends Curve {
+        /**
+         * Constructs a new 2D spline curve.
+         *
+         * @param {Array<Vector2>} [points] -  An array of 2D points defining the curve.
+         */
+        constructor(points = []) {
+          super();
+          this.isSplineCurve = true;
+          this.type = "SplineCurve";
+          this.points = points;
+        }
+        /**
+         * Returns a point on the curve.
+         *
+         * @param {number} t - A interpolation factor representing a position on the curve. Must be in the range `[0,1]`.
+         * @param {Vector2} [optionalTarget] - The optional target vector the result is written to.
+         * @return {Vector2} The position on the curve.
+         */
+        getPoint(t, optionalTarget = new Vector2()) {
+          const point = optionalTarget;
+          const points = this.points;
+          const p = (points.length - 1) * t;
+          const intPoint = Math.floor(p);
+          const weight = p - intPoint;
+          const p0 = points[intPoint === 0 ? intPoint : intPoint - 1];
+          const p1 = points[intPoint];
+          const p2 = points[intPoint > points.length - 2 ? points.length - 1 : intPoint + 1];
+          const p3 = points[intPoint > points.length - 3 ? points.length - 1 : intPoint + 2];
+          point.set(
+            CatmullRom(weight, p0.x, p1.x, p2.x, p3.x),
+            CatmullRom(weight, p0.y, p1.y, p2.y, p3.y)
+          );
+          return point;
+        }
+        copy(source) {
+          super.copy(source);
+          this.points = [];
+          for (let i = 0, l = source.points.length; i < l; i++) {
+            const point = source.points[i];
+            this.points.push(point.clone());
+          }
+          return this;
+        }
+        toJSON() {
+          const data = super.toJSON();
+          data.points = [];
+          for (let i = 0, l = this.points.length; i < l; i++) {
+            const point = this.points[i];
+            data.points.push(point.toArray());
+          }
+          return data;
+        }
+        fromJSON(json) {
+          super.fromJSON(json);
+          this.points = [];
+          for (let i = 0, l = json.points.length; i < l; i++) {
+            const point = json.points[i];
+            this.points.push(new Vector2().fromArray(point));
+          }
+          return this;
+        }
+      };
+      Curves = /* @__PURE__ */ Object.freeze({
+        __proto__: null,
+        ArcCurve,
+        CatmullRomCurve3,
+        CubicBezierCurve,
+        CubicBezierCurve3,
+        EllipseCurve,
+        LineCurve,
+        LineCurve3,
+        QuadraticBezierCurve,
+        QuadraticBezierCurve3,
+        SplineCurve
+      });
+      LatheGeometry = class _LatheGeometry extends BufferGeometry {
+        /**
+         * Constructs a new lathe geometry.
+         *
+         * @param {Array<Vector2|Vector3>} [points] - An array of points in 2D space. The x-coordinate of each point
+         * must be greater than zero.
+         * @param {number} [segments=12] - The number of circumference segments to generate.
+         * @param {number} [phiStart=0] - The starting angle in radians.
+         * @param {number} [phiLength=Math.PI*2] - The radian (0 to 2PI) range of the lathed section 2PI is a
+         * closed lathe, less than 2PI is a portion.
+         */
+        constructor(points = [new Vector2(0, -0.5), new Vector2(0.5, 0), new Vector2(0, 0.5)], segments = 12, phiStart = 0, phiLength = Math.PI * 2) {
+          super();
+          this.type = "LatheGeometry";
+          this.parameters = {
+            points,
+            segments,
+            phiStart,
+            phiLength
+          };
+          segments = Math.floor(segments);
+          phiLength = clamp2(phiLength, 0, Math.PI * 2);
+          const indices = [];
+          const vertices = [];
+          const uvs = [];
+          const initNormals = [];
+          const normals = [];
+          const inverseSegments = 1 / segments;
+          const vertex2 = new Vector3();
+          const uv = new Vector2();
+          const normal = new Vector3();
+          const curNormal = new Vector3();
+          const prevNormal = new Vector3();
+          let dx = 0;
+          let dy = 0;
+          for (let j = 0; j <= points.length - 1; j++) {
+            switch (j) {
+              case 0:
+                dx = points[j + 1].x - points[j].x;
+                dy = points[j + 1].y - points[j].y;
+                normal.x = dy * 1;
+                normal.y = -dx;
+                normal.z = dy * 0;
+                prevNormal.copy(normal);
+                normal.normalize();
+                initNormals.push(normal.x, normal.y, normal.z);
+                break;
+              case points.length - 1:
+                prevNormal.normalize();
+                initNormals.push(prevNormal.x, prevNormal.y, prevNormal.z);
+                break;
+              default:
+                dx = points[j + 1].x - points[j].x;
+                dy = points[j + 1].y - points[j].y;
+                normal.x = dy * 1;
+                normal.y = -dx;
+                normal.z = dy * 0;
+                curNormal.copy(normal);
+                normal.x += prevNormal.x;
+                normal.y += prevNormal.y;
+                normal.z += prevNormal.z;
+                normal.normalize();
+                initNormals.push(normal.x, normal.y, normal.z);
+                prevNormal.copy(curNormal);
+            }
+          }
+          for (let i = 0; i <= segments; i++) {
+            const phi = phiStart + i * inverseSegments * phiLength;
+            const sin = Math.sin(phi);
+            const cos = Math.cos(phi);
+            for (let j = 0; j <= points.length - 1; j++) {
+              vertex2.x = points[j].x * sin;
+              vertex2.y = points[j].y;
+              vertex2.z = points[j].x * cos;
+              vertices.push(vertex2.x, vertex2.y, vertex2.z);
+              uv.x = i / segments;
+              uv.y = j / (points.length - 1);
+              uvs.push(uv.x, uv.y);
+              const x = initNormals[3 * j + 0] * sin;
+              const y = initNormals[3 * j + 1];
+              const z = initNormals[3 * j + 0] * cos;
+              normals.push(x, y, z);
+            }
+          }
+          for (let i = 0; i < segments; i++) {
+            for (let j = 0; j < points.length - 1; j++) {
+              const base = j + i * points.length;
+              const a = base;
+              const b = base + points.length;
+              const c = base + points.length + 1;
+              const d = base + 1;
+              indices.push(a, b, d);
+              indices.push(c, d, b);
+            }
+          }
+          this.setIndex(indices);
+          this.setAttribute("position", new Float32BufferAttribute(vertices, 3));
+          this.setAttribute("uv", new Float32BufferAttribute(uvs, 2));
+          this.setAttribute("normal", new Float32BufferAttribute(normals, 3));
+        }
+        copy(source) {
+          super.copy(source);
+          this.parameters = Object.assign({}, source.parameters);
+          return this;
+        }
+        /**
+         * Factory method for creating an instance of this class from the given
+         * JSON object.
+         *
+         * @param {Object} data - A JSON object representing the serialized geometry.
+         * @return {LatheGeometry} A new instance.
+         */
+        static fromJSON(data) {
+          return new _LatheGeometry(data.points, data.segments, data.phiStart, data.phiLength);
+        }
+      };
       PlaneGeometry = class _PlaneGeometry extends BufferGeometry {
         /**
          * Constructs a new plane geometry.
@@ -14225,6 +16399,119 @@
          */
         static fromJSON(data) {
           return new _TorusGeometry(data.radius, data.tube, data.radialSegments, data.tubularSegments, data.arc, data.thetaStart, data.thetaLength);
+        }
+      };
+      TubeGeometry = class _TubeGeometry extends BufferGeometry {
+        /**
+         * Constructs a new tube geometry.
+         *
+         * @param {Curve} [path=QuadraticBezierCurve3] - A 3D curve defining the path of the tube.
+         * @param {number} [tubularSegments=64] - The number of segments that make up the tube.
+         * @param {number} [radius=1] -The radius of the tube.
+         * @param {number} [radialSegments=8] - The number of segments that make up the cross-section.
+         * @param {boolean} [closed=false] - Whether the tube is closed or not.
+         */
+        constructor(path = new QuadraticBezierCurve3(new Vector3(-1, -1, 0), new Vector3(-1, 1, 0), new Vector3(1, 1, 0)), tubularSegments = 64, radius = 1, radialSegments = 8, closed = false) {
+          super();
+          this.type = "TubeGeometry";
+          this.parameters = {
+            path,
+            tubularSegments,
+            radius,
+            radialSegments,
+            closed
+          };
+          const frames = path.computeFrenetFrames(tubularSegments, closed);
+          this.tangents = frames.tangents;
+          this.normals = frames.normals;
+          this.binormals = frames.binormals;
+          const vertex2 = new Vector3();
+          const normal = new Vector3();
+          const uv = new Vector2();
+          let P = new Vector3();
+          const vertices = [];
+          const normals = [];
+          const uvs = [];
+          const indices = [];
+          generateBufferData();
+          this.setIndex(indices);
+          this.setAttribute("position", new Float32BufferAttribute(vertices, 3));
+          this.setAttribute("normal", new Float32BufferAttribute(normals, 3));
+          this.setAttribute("uv", new Float32BufferAttribute(uvs, 2));
+          function generateBufferData() {
+            for (let i = 0; i < tubularSegments; i++) {
+              generateSegment(i);
+            }
+            generateSegment(closed === false ? tubularSegments : 0);
+            generateUVs();
+            generateIndices();
+          }
+          function generateSegment(i) {
+            P = path.getPointAt(i / tubularSegments, P);
+            const N = frames.normals[i];
+            const B = frames.binormals[i];
+            for (let j = 0; j <= radialSegments; j++) {
+              const v = j / radialSegments * Math.PI * 2;
+              const sin = Math.sin(v);
+              const cos = -Math.cos(v);
+              normal.x = cos * N.x + sin * B.x;
+              normal.y = cos * N.y + sin * B.y;
+              normal.z = cos * N.z + sin * B.z;
+              normal.normalize();
+              normals.push(normal.x, normal.y, normal.z);
+              vertex2.x = P.x + radius * normal.x;
+              vertex2.y = P.y + radius * normal.y;
+              vertex2.z = P.z + radius * normal.z;
+              vertices.push(vertex2.x, vertex2.y, vertex2.z);
+            }
+          }
+          function generateIndices() {
+            for (let j = 1; j <= tubularSegments; j++) {
+              for (let i = 1; i <= radialSegments; i++) {
+                const a = (radialSegments + 1) * (j - 1) + (i - 1);
+                const b = (radialSegments + 1) * j + (i - 1);
+                const c = (radialSegments + 1) * j + i;
+                const d = (radialSegments + 1) * (j - 1) + i;
+                indices.push(a, b, d);
+                indices.push(b, c, d);
+              }
+            }
+          }
+          function generateUVs() {
+            for (let i = 0; i <= tubularSegments; i++) {
+              for (let j = 0; j <= radialSegments; j++) {
+                uv.x = i / tubularSegments;
+                uv.y = j / radialSegments;
+                uvs.push(uv.x, uv.y);
+              }
+            }
+          }
+        }
+        copy(source) {
+          super.copy(source);
+          this.parameters = Object.assign({}, source.parameters);
+          return this;
+        }
+        toJSON() {
+          const data = super.toJSON();
+          data.path = this.parameters.path.toJSON();
+          return data;
+        }
+        /**
+         * Factory method for creating an instance of this class from the given
+         * JSON object.
+         *
+         * @param {Object} data - A JSON object representing the serialized geometry.
+         * @return {TubeGeometry} A new instance.
+         */
+        static fromJSON(data) {
+          return new _TubeGeometry(
+            new Curves[data.path.type]().fromJSON(data.path),
+            data.tubularSegments,
+            data.radius,
+            data.radialSegments,
+            data.closed
+          );
         }
       };
       UniformsUtils = { clone: cloneUniforms, merge: mergeUniforms };
@@ -17591,7 +19878,7 @@
     }
   });
 
-  // ../../../../node_modules/three/build/three.module.js
+  // ../../node_modules/three/build/three.module.js
   function WebGLAnimation() {
     let context = null;
     let isAnimating = false;
@@ -24867,7 +27154,7 @@
   }
   var alphahash_fragment, alphahash_pars_fragment, alphamap_fragment, alphamap_pars_fragment, alphatest_fragment, alphatest_pars_fragment, aomap_fragment, aomap_pars_fragment, batching_pars_vertex, batching_vertex, begin_vertex, beginnormal_vertex, bsdfs, iridescence_fragment, bumpmap_pars_fragment, clipping_planes_fragment, clipping_planes_pars_fragment, clipping_planes_pars_vertex, clipping_planes_vertex, color_fragment, color_pars_fragment, color_pars_vertex, color_vertex, common, defaultnormal_vertex, displacementmap_pars_vertex, displacementmap_vertex, emissivemap_fragment, emissivemap_pars_fragment, colorspace_fragment, colorspace_pars_fragment, envmap_fragment, envmap_common_pars_fragment, envmap_pars_fragment, envmap_pars_vertex, envmap_vertex, fog_vertex, fog_pars_vertex, fog_fragment, fog_pars_fragment, gradientmap_pars_fragment, lightmap_pars_fragment, lights_lambert_fragment, lights_lambert_pars_fragment, lights_pars_begin, envmap_physical_pars_fragment, lights_toon_fragment, lights_toon_pars_fragment, lights_phong_fragment, lights_phong_pars_fragment, lights_physical_fragment, lights_physical_pars_fragment, lights_fragment_begin, lights_fragment_maps, lights_fragment_end, lightprobes_pars_fragment, logdepthbuf_fragment, logdepthbuf_pars_fragment, logdepthbuf_pars_vertex, logdepthbuf_vertex, map_fragment, map_pars_fragment, map_particle_fragment, map_particle_pars_fragment, metalnessmap_fragment, metalnessmap_pars_fragment, morphinstance_vertex, morphcolor_vertex, morphnormal_vertex, morphtarget_pars_vertex, morphtarget_vertex, normal_fragment_begin, normal_fragment_maps, normal_pars_fragment, normal_pars_vertex, normal_vertex, normalmap_pars_fragment, clearcoat_normal_fragment_begin, clearcoat_normal_fragment_maps, clearcoat_pars_fragment, iridescence_pars_fragment, opaque_fragment, packing, premultiplied_alpha_fragment, project_vertex, dithering_fragment, dithering_pars_fragment, roughnessmap_fragment, roughnessmap_pars_fragment, shadowmap_pars_fragment, shadowmap_pars_vertex, shadowmap_vertex, shadowmask_pars_fragment, skinbase_vertex, skinning_pars_vertex, skinning_vertex, skinnormal_vertex, specularmap_fragment, specularmap_pars_fragment, tonemapping_fragment, tonemapping_pars_fragment, transmission_fragment, transmission_pars_fragment, uv_pars_fragment, uv_pars_vertex, uv_vertex, worldpos_vertex, vertex$h, fragment$h, vertex$g, fragment$g, vertex$f, fragment$f, vertex$e, fragment$e, vertex$d, fragment$d, vertex$c, fragment$c, vertex$b, fragment$b, vertex$a, fragment$a, vertex$9, fragment$9, vertex$8, fragment$8, vertex$7, fragment$7, vertex$6, fragment$6, vertex$5, fragment$5, vertex$4, fragment$4, vertex$3, fragment$3, vertex$2, fragment$2, vertex$1, fragment$1, ShaderChunk, UniformsLib, ShaderLib, _rgb, _m1$12, _m$1, WebGLCubeRenderTarget, MIN_SIZE, LOD_MIN, BLUR_SAMPLES, GGX_SAMPLES, INTEGRATION_SIZE, INTEGRATION_LEVELS, _origin, _clearColor, PMREMGenerator, toneMappingMap, emptyTexture, emptyShadowTexture, emptyCubeShadowTexture, emptyArrayTexture, empty3dTexture, emptyCubeTexture, arrayCacheF32, arrayCacheI32, mat4array, mat3array, mat2array, SingleUniform, PureArrayUniform, StructuredUniform, RePathPart, WebGLUniforms, COMPLETION_STATUS_KHR, programIdCount, _m0, toneMappingFunctions, _v0, includePattern, unrollLoopPattern, shadowMapTypeDefines, envMapModeDefines, envMapBlendingDefines, _id, WebGLShaderCache, WebGLShaderStage, nextVersion, vertex, fragment, _cubeDirections, _cubeUps, _projScreenMatrix2, _lightPositionWorld2, _lookTarget2, _occlusion_vertex, _occlusion_fragment, WebXRDepthSensing, WebXRManager, _m12, _m, DATA, lut, WebGLRenderer;
   var init_three_module = __esm({
-    "../../../../node_modules/three/build/three.module.js"() {
+    "../../node_modules/three/build/three.module.js"() {
       "use strict";
       init_three_core();
       init_three_core();
@@ -28986,7 +31273,7 @@ void main() {
     }
   });
 
-  // ../../../../node_modules/three/examples/jsm/environments/RoomEnvironment.js
+  // ../../node_modules/three/examples/jsm/environments/RoomEnvironment.js
   var RoomEnvironment_exports = {};
   __export(RoomEnvironment_exports, {
     RoomEnvironment: () => RoomEnvironment
@@ -29001,7 +31288,7 @@ void main() {
   }
   var RoomEnvironment;
   var init_RoomEnvironment = __esm({
-    "../../../../node_modules/three/examples/jsm/environments/RoomEnvironment.js"() {
+    "../../node_modules/three/examples/jsm/environments/RoomEnvironment.js"() {
       "use strict";
       init_three_module();
       RoomEnvironment = class extends Scene {
@@ -29098,7 +31385,7 @@ void main() {
     }
   });
 
-  // ../../../../packages/shared/dist/constants.js
+  // ../../packages/shared/dist/constants.js
   var INPUT_STALE_MS = 1200;
   var DEFAULT_ROOM_TTL_MS = 15 * 60 * 1e3;
   var DEFAULT_HOST_GRACE_MS = 60 * 1e3;
@@ -29107,7 +31394,7 @@ void main() {
     return Math.min(max, Math.max(min, value));
   }
 
-  // ../../../../packages/shared/dist/controller.js
+  // ../../packages/shared/dist/controller.js
   function emptyControllerState(timestamp = 0) {
     return {
       orientation: { alpha: 0, beta: 0, gamma: 0 },
@@ -29122,7 +31409,7 @@ void main() {
     };
   }
 
-  // ../../lib/gameBridge.ts
+  // lib/gameBridge.ts
   var initialSnapshot = {
     player: 0,
     opponent: 0,
@@ -29139,7 +31426,8 @@ void main() {
     callout: "",
     calloutSeq: 0,
     lastPointTo: null,
-    context: ""
+    context: "",
+    rally: 0
   };
   var snapshot = initialSnapshot;
   var snapshotListeners = /* @__PURE__ */ new Set();
@@ -29376,7 +31664,7 @@ void main() {
     return current2 + clamp(delta, -speed * dt, speed * dt);
   }
 
-  // ../../games/badminton/BadmintonPhysics.ts
+  // games/badminton/BadmintonPhysics.ts
   var COURT = {
     length: 13.4,
     halfWidth: 2.59,
@@ -29399,7 +31687,7 @@ void main() {
     };
   }
 
-  // ../../games/badminton/badmintonSpec.ts
+  // games/badminton/badmintonSpec.ts
   var badmintonSpec = {
     id: "badminton",
     court: {
@@ -29430,7 +31718,7 @@ void main() {
     colors: { player: 9272319, opponent: 16739210, impact: 16777215 }
   };
 
-  // ../../games/engine/aim.ts
+  // games/engine/aim.ts
   var SIM_DT = 1 / 240;
   function simulate(options, v) {
     let body = { ...options.start, vx: v.vx, vy: v.vy, vz: v.vz };
@@ -29509,7 +31797,7 @@ void main() {
     return { x: rng2() * spread, z: rng2() * spread * 0.8 };
   }
 
-  // ../../games/cricket/CricketPhysics.ts
+  // games/cricket/CricketPhysics.ts
   var CRICKET = {
     length: 20.12,
     halfWidth: 1.83,
@@ -29539,7 +31827,7 @@ void main() {
     };
   }
 
-  // ../../games/cricket/CricketMatch.ts
+  // games/cricket/CricketMatch.ts
   var FIELD = {
     /** Batter's crease line; the batter stands just in front of the stumps. */
     batterZ: CRICKET.creaseZ - 0.35,
@@ -30246,22 +32534,22 @@ void main() {
     return shot;
   }
 
-  // ../../games/cricket/CricketView.ts
+  // games/cricket/CricketView.ts
   init_three_module();
 
-  // ../../games/engine/three/athlete.ts
+  // games/engine/three/athlete.ts
   init_three_module();
 
-  // ../../games/engine/three/stage.ts
+  // games/engine/three/stage.ts
   init_three_module();
 
-  // ../../games/engine/three/post.ts
+  // games/engine/three/post.ts
   init_three_module();
 
-  // ../../../../node_modules/three/examples/jsm/postprocessing/EffectComposer.js
+  // ../../node_modules/three/examples/jsm/postprocessing/EffectComposer.js
   init_three_module();
 
-  // ../../../../node_modules/three/examples/jsm/shaders/CopyShader.js
+  // ../../node_modules/three/examples/jsm/shaders/CopyShader.js
   var CopyShader = {
     name: "CopyShader",
     uniforms: {
@@ -30301,10 +32589,10 @@ void main() {
     )
   };
 
-  // ../../../../node_modules/three/examples/jsm/postprocessing/ShaderPass.js
+  // ../../node_modules/three/examples/jsm/postprocessing/ShaderPass.js
   init_three_module();
 
-  // ../../../../node_modules/three/examples/jsm/postprocessing/Pass.js
+  // ../../node_modules/three/examples/jsm/postprocessing/Pass.js
   init_three_module();
   var Pass = class {
     /**
@@ -30358,7 +32646,7 @@ void main() {
       this.setAttribute("uv", new Float32BufferAttribute([0, 2, 0, 0, 2, 0], 2));
     }
   };
-  var _geometry = new FullscreenTriangleGeometry();
+  var _geometry2 = new FullscreenTriangleGeometry();
   var FullScreenQuad = class {
     /**
      * Constructs a new full screen quad.
@@ -30366,7 +32654,7 @@ void main() {
      * @param {?Material} material - The material to render te full screen quad with.
      */
     constructor(material) {
-      this._mesh = new Mesh(_geometry, material);
+      this._mesh = new Mesh(_geometry2, material);
     }
     /**
      * Frees the GPU-related resources allocated by this instance. Call this
@@ -30396,7 +32684,7 @@ void main() {
     }
   };
 
-  // ../../../../node_modules/three/examples/jsm/postprocessing/ShaderPass.js
+  // ../../node_modules/three/examples/jsm/postprocessing/ShaderPass.js
   var ShaderPass = class extends Pass {
     /**
      * Constructs a new shader pass.
@@ -30461,7 +32749,7 @@ void main() {
     }
   };
 
-  // ../../../../node_modules/three/examples/jsm/postprocessing/MaskPass.js
+  // ../../node_modules/three/examples/jsm/postprocessing/MaskPass.js
   var MaskPass = class extends Pass {
     /**
      * Constructs a new mask pass.
@@ -30549,7 +32837,7 @@ void main() {
     }
   };
 
-  // ../../../../node_modules/three/examples/jsm/postprocessing/EffectComposer.js
+  // ../../node_modules/three/examples/jsm/postprocessing/EffectComposer.js
   var EffectComposer = class {
     /**
      * Constructs a new effect composer.
@@ -30587,9 +32875,9 @@ void main() {
      * Swaps the internal read/write buffers.
      */
     swapBuffers() {
-      const tmp = this.readBuffer;
+      const tmp3 = this.readBuffer;
       this.readBuffer = this.writeBuffer;
-      this.writeBuffer = tmp;
+      this.writeBuffer = tmp3;
     }
     /**
      * Adds the given pass to the pass chain.
@@ -30734,10 +33022,10 @@ void main() {
     }
   };
 
-  // ../../../../node_modules/three/examples/jsm/postprocessing/OutputPass.js
+  // ../../node_modules/three/examples/jsm/postprocessing/OutputPass.js
   init_three_module();
 
-  // ../../../../node_modules/three/examples/jsm/shaders/OutputShader.js
+  // ../../node_modules/three/examples/jsm/shaders/OutputShader.js
   var OutputShader = {
     name: "OutputShader",
     uniforms: {
@@ -30825,7 +33113,7 @@ void main() {
     )
   };
 
-  // ../../../../node_modules/three/examples/jsm/postprocessing/OutputPass.js
+  // ../../node_modules/three/examples/jsm/postprocessing/OutputPass.js
   var OutputPass = class extends Pass {
     /**
      * Constructs a new output pass.
@@ -30891,7 +33179,7 @@ void main() {
     }
   };
 
-  // ../../../../node_modules/three/examples/jsm/postprocessing/RenderPass.js
+  // ../../node_modules/three/examples/jsm/postprocessing/RenderPass.js
   init_three_module();
   var RenderPass = class extends Pass {
     /**
@@ -30965,10 +33253,10 @@ void main() {
     }
   };
 
-  // ../../../../node_modules/three/examples/jsm/postprocessing/UnrealBloomPass.js
+  // ../../node_modules/three/examples/jsm/postprocessing/UnrealBloomPass.js
   init_three_module();
 
-  // ../../../../node_modules/three/examples/jsm/shaders/LuminosityHighPassShader.js
+  // ../../node_modules/three/examples/jsm/shaders/LuminosityHighPassShader.js
   init_three_module();
   var LuminosityHighPassShader = {
     name: "LuminosityHighPassShader",
@@ -31021,7 +33309,7 @@ void main() {
     )
   };
 
-  // ../../../../node_modules/three/examples/jsm/postprocessing/UnrealBloomPass.js
+  // ../../node_modules/three/examples/jsm/postprocessing/UnrealBloomPass.js
   var UnrealBloomPass = class _UnrealBloomPass extends Pass {
     /**
      * Constructs a new Unreal Bloom pass.
@@ -31360,7 +33648,7 @@ void main() {
   UnrealBloomPass.BlurDirectionX = new Vector2(1, 0);
   UnrealBloomPass.BlurDirectionY = new Vector2(0, 1);
 
-  // ../../games/engine/three/post.ts
+  // games/engine/three/post.ts
   var GradeShader = {
     uniforms: {
       tDiffuse: { value: null },
@@ -31464,7 +33752,7 @@ void main() {
     }
   };
 
-  // ../../games/engine/three/stage.ts
+  // games/engine/three/stage.ts
   var crowdUniforms = { uTime: { value: 0 }, uExcite: { value: 0 } };
   var crowdExcite = 0;
   function cheerCrowd(amount = 1) {
@@ -31531,9 +33819,9 @@ void main() {
         this.camLookSmooth.copy(this.camLook);
         this.primed = true;
       }
-      const blend2 = 1 - Math.exp(-stiffness * Math.max(0, dt));
-      this.camPosSmooth.lerp(this.camPos, blend2);
-      this.camLookSmooth.lerp(this.camLook, blend2);
+      const blend = 1 - Math.exp(-stiffness * Math.max(0, dt));
+      this.camPosSmooth.lerp(this.camPos, blend);
+      this.camLookSmooth.lerp(this.camLook, blend);
       this.camera.position.copy(this.camPosSmooth);
       if (this.shake > 0 && !this.reduceMotion) {
         const s = this.shake * 0.06;
@@ -31869,12 +34157,19 @@ void main() {
     return x - Math.floor(x);
   }
 
-  // ../../games/engine/three/athlete.ts
+  // games/engine/three/athlete.ts
+  var CONTACT_T = 0.42;
+  var HIP_Y = 0.93;
+  var THIGH = 0.43;
+  var SHIN = 0.42;
+  var UPPER_ARM = 0.29;
+  var FOREARM = 0.25;
   var Athlete = class {
     constructor(look) {
       this.object = new Group();
       this.hips = new Group();
       this.spine = new Group();
+      this.chest = new Group();
       this.head = new Group();
       this.shoulderR = new Group();
       this.elbowR = new Group();
@@ -31882,191 +34177,470 @@ void main() {
       this.elbowL = new Group();
       this.hipR = new Group();
       this.kneeR = new Group();
+      this.ankleR = new Group();
       this.hipL = new Group();
       this.kneeL = new Group();
+      this.ankleL = new Group();
       this.hand = new Group();
+      this.handL = new Group();
+      this.ponytail = null;
       this.phase = 0;
-      const skin = standard(look.skin, 0.55);
-      const shirt = new MeshPhysicalMaterial({ color: look.shirt, roughness: 0.55, sheen: 0.6, sheenColor: new Color(16777215) });
-      const shorts = standard(look.shorts, 0.7);
-      const shoe = standard(look.shoes ?? 16119282, 0.4);
-      const hair = standard(look.hair, 0.8);
-      const limb = (radius, length, material) => {
-        const mesh = new Mesh(new CapsuleGeometry(radius, length, 4, 10), material);
-        mesh.position.y = -length / 2 - radius * 0.4;
+      this.lean = 0;
+      this.turn = 0;
+      this.hipsY = HIP_Y;
+      this.primed = false;
+      this.equipment = look.equipment;
+      const skin = new MeshPhysicalMaterial({ color: look.skin, roughness: 0.58, sheen: 0.25, sheenColor: new Color(16767428), sheenRoughness: 0.7 });
+      const shirt = new MeshPhysicalMaterial({ color: look.shirt, roughness: 0.62, sheen: 0.8, sheenRoughness: 0.5, sheenColor: new Color(16777215) });
+      const shorts = new MeshPhysicalMaterial({ color: look.shorts, roughness: 0.66, sheen: 0.5, sheenRoughness: 0.6 });
+      const sock = standard(15987695, 0.85);
+      const shoe = standard(look.shoes ?? 16185076, 0.45);
+      const sole = standard(2829619, 0.7);
+      const hair = standard(look.hair, 0.82);
+      const dark = standard(1184274, 0.35);
+      this.trimMaterial = standard(look.ring, 0.5);
+      const add = (parent2, geometry, material, scale) => {
+        const mesh = new Mesh(geometry, material);
         mesh.castShadow = true;
+        if (scale) mesh.scale.set(...scale);
+        parent2.add(mesh);
         return mesh;
       };
-      for (const [hip, knee, side] of [
-        [this.hipR, this.kneeR, 1],
-        [this.hipL, this.kneeL, -1]
+      for (const [hip, knee, ankle, side] of [
+        [this.hipR, this.kneeR, this.ankleR, 1],
+        [this.hipL, this.kneeL, this.ankleL, -1]
       ]) {
-        hip.position.set(0.1 * side, 0, 0);
-        const thigh = limb(0.075, 0.34, shorts);
-        hip.add(thigh);
-        knee.position.y = -0.44;
-        const shin = limb(0.06, 0.34, skin);
-        knee.add(shin);
-        const foot = new Mesh(new BoxGeometry(0.11, 0.07, 0.24), shoe);
-        foot.position.set(0, -0.46, 0.05);
-        foot.castShadow = true;
-        knee.add(foot);
+        hip.position.set(0.092 * side, -0.02, 0);
+        add(hip, limb(THIGH, [0.079, 0.074, 0.064, 0.052]), skin, [1, 1, 0.94]);
+        add(hip, sleeve(0.03, -0.22, 0.092, 0.088), shorts);
+        knee.position.y = -THIGH;
+        add(knee, limb(SHIN, [0.05, 0.057, 0.048, 0.036, 0.031]), skin, [1, 1, 0.95]);
+        add(knee, sleeve(-0.26, -SHIN + 0.01, 0.046, 0.037), sock);
+        ankle.position.y = -SHIN;
+        ankle.add(createShoe(shoe, sole, this.trimMaterial));
+        knee.add(ankle);
         hip.add(knee);
         this.hips.add(hip);
       }
-      this.hips.position.y = 0.94;
-      const pelvis = new Mesh(new CapsuleGeometry(0.15, 0.08, 4, 10), shorts);
-      pelvis.rotation.z = Math.PI / 2;
-      pelvis.castShadow = true;
-      this.hips.add(pelvis);
-      this.spine.position.y = 0.08;
-      const torso = new Mesh(new CapsuleGeometry(0.17, 0.32, 6, 12), shirt);
-      torso.position.y = 0.26;
-      torso.scale.set(1.15, 1, 0.75);
-      torso.castShadow = true;
-      this.spine.add(torso);
-      this.badgeMaterial = new MeshBasicMaterial({ color: look.ring, transparent: true, opacity: 0.9 });
-      const number = new Mesh(new CircleGeometry(0.07, 16), this.badgeMaterial);
-      number.position.set(0, 0.3, -0.135);
-      number.rotation.y = Math.PI;
-      this.spine.add(number);
-      this.head.position.y = 0.6;
-      const skull = new Mesh(new SphereGeometry(0.11, 20, 16), skin);
-      skull.castShadow = true;
-      const cap = new Mesh(new SphereGeometry(0.115, 16, 12, 0, Math.PI * 2, 0, Math.PI / 2), hair);
-      cap.position.y = 0.01;
-      cap.rotation.x = -0.25;
-      const neck = new Mesh(new CylinderGeometry(0.045, 0.05, 0.1, 10), skin);
-      neck.position.y = -0.1;
-      this.head.add(skull, cap, neck);
-      this.spine.add(this.head);
-      for (const [shoulder, elbow, side] of [
-        // Physics +X is the player's right (the stage mirrors the world for display).
-        [this.shoulderR, this.elbowR, 1],
-        [this.shoulderL, this.elbowL, -1]
-      ]) {
-        shoulder.position.set(0.22 * side, 0.46, 0);
-        shoulder.add(limb(0.05, 0.24, shirt));
-        elbow.position.y = -0.32;
-        elbow.add(limb(0.042, 0.22, skin));
-        shoulder.add(elbow);
-        this.spine.add(shoulder);
-      }
-      this.hand.position.y = -0.3;
-      this.elbowR.add(this.hand);
-      this.hand.add(createEquipment(look.equipment));
+      this.hips.position.y = HIP_Y;
+      add(this.hips, lathe([
+        [0, -0.1],
+        [0.11, -0.098],
+        [0.15, -0.06],
+        [0.158, 0],
+        [0.155, 0.08],
+        [0.15, 0.12],
+        [0, 0.125]
+      ]), shorts, [1, 1, 0.72]);
+      add(this.hips, new TorusGeometry(0.152, 0.01, 6, 28), shorts, [1, 0.72, 1]).rotation.x = Math.PI / 2;
+      this.spine.position.y = 0.1;
       this.hips.add(this.spine);
+      this.chest.position.y = 0.16;
+      this.spine.add(this.chest);
+      add(this.spine, lathe([
+        [0, -0.05],
+        [0.138, -0.046],
+        [0.142, 0.05],
+        [0.145, 0.14],
+        [0.158, 0.22],
+        [0.172, 0.3],
+        [0.176, 0.36],
+        [0.168, 0.405],
+        [0.13, 0.445],
+        [0.07, 0.474],
+        [0, 0.48]
+      ], 24), shirt, [1.1, 1, 0.67]);
+      const collar = add(this.chest, new TorusGeometry(0.058, 0.011, 6, 22), this.trimMaterial, [1, 0.85, 1]);
+      collar.position.set(0, 0.31, 4e-3);
+      collar.rotation.x = Math.PI / 2 - 0.22;
+      const neck = add(this.chest, lathe([
+        [0, 0],
+        [0.054, 0],
+        [0.047, 0.06],
+        [0.048, 0.11],
+        [0, 0.11]
+      ], 14), skin);
+      neck.position.y = 0.28;
+      this.head.position.y = 0.355;
+      this.chest.add(this.head);
+      add(this.head, new SphereGeometry(0.1, 28, 22), skin, [0.86, 1.06, 0.98]).position.set(0, 0.095, 0);
+      add(this.head, new SphereGeometry(0.066, 20, 14), skin, [1.02, 0.85, 1]).position.set(0, 0.05, 0.01);
+      const nose = add(this.head, new ConeGeometry(0.014, 0.03, 8), skin);
+      nose.position.set(0, 0.088, 0.094);
+      nose.rotation.x = Math.PI / 2 + 0.35;
+      for (const side of [-1, 1]) {
+        add(this.head, new SphereGeometry(0.02, 10, 8), skin, [0.55, 1, 0.8]).position.set(0.086 * side, 0.09, -4e-3);
+        add(this.head, new SphereGeometry(85e-4, 8, 6), dark).position.set(0.032 * side, 0.106, 0.084);
+        const brow = add(this.head, new BoxGeometry(0.03, 6e-3, 0.01), hair);
+        brow.position.set(0.033 * side, 0.122, 0.089);
+        brow.rotation.z = -0.12 * side;
+      }
+      const hairCap = add(this.head, new SphereGeometry(0.106, 28, 18, 0, Math.PI * 2, 0, Math.PI * 0.6), hair, [0.9, 1.04, 1.03]);
+      hairCap.position.set(0, 0.1, -6e-3);
+      hairCap.rotation.x = -0.72;
+      const band = add(this.head, new CylinderGeometry(0.098, 0.1, 0.022, 28, 1, true), this.trimMaterial, [0.9, 1, 1.02]);
+      band.position.set(0, 0.138, -0.012);
+      band.rotation.x = -0.42;
+      if (look.hairStyle === "ponytail") {
+        const tail = new Group();
+        tail.position.set(0, 0.13, -0.1);
+        add(tail, limb(0.16, [0.03, 0.034, 0.024, 0.012]), hair).rotation.x = 0;
+        tail.rotation.x = 0.5;
+        this.head.add(tail);
+        this.ponytail = tail;
+      }
+      for (const [shoulder, elbow, hand, side] of [
+        // Physics +X is the player's right (the stage mirrors the world for display).
+        [this.shoulderR, this.elbowR, this.hand, 1],
+        [this.shoulderL, this.elbowL, this.handL, -1]
+      ]) {
+        shoulder.position.set(0.185 * side, 0.235, 0);
+        shoulder.rotation.order = "YXZ";
+        add(shoulder, new SphereGeometry(0.06, 16, 12), shirt, [1, 0.95, 0.95]);
+        add(shoulder, limb(UPPER_ARM, [0.05, 0.046, 0.04, 0.035]), skin);
+        add(shoulder, sleeve(0.01, -0.12, 0.056, 0.053), shirt);
+        const hem = add(shoulder, new TorusGeometry(0.052, 5e-3, 6, 18), this.trimMaterial);
+        hem.position.y = -0.12;
+        hem.rotation.x = Math.PI / 2;
+        elbow.position.y = -UPPER_ARM;
+        add(elbow, limb(FOREARM, [0.039, 0.04, 0.032, 0.026]), skin);
+        if (side === 1) add(elbow, sleeve(-0.17, -0.23, 0.031, 0.029), this.trimMaterial);
+        hand.position.y = -FOREARM - 0.02;
+        add(hand, new SphereGeometry(0.04, 14, 10), skin, [0.75, 1.05, 0.55]).position.y = -0.025;
+        const thumb = add(hand, limb(0.035, [0.013, 0.012, 0.01]), skin);
+        thumb.position.set(-0.022 * side, -5e-3, 0.016);
+        thumb.rotation.set(0.5, 0, 0.5 * side);
+        elbow.add(hand);
+        shoulder.add(elbow);
+        this.chest.add(shoulder);
+      }
+      this.hand.add(createEquipment(look.equipment));
       this.object.add(this.hips);
-      this.ringMaterial = new MeshBasicMaterial({ color: look.ring, transparent: true, opacity: 0.75, depthWrite: false });
-      this.ring = new Mesh(new RingGeometry(0.42, 0.52, 40), this.ringMaterial);
+      const contact = new Mesh(
+        new CircleGeometry(0.55, 32),
+        new MeshBasicMaterial({ map: contactShadowTexture(), transparent: true, depthWrite: false, opacity: 0.55 })
+      );
+      contact.rotation.x = -Math.PI / 2;
+      contact.position.y = 6e-3;
+      contact.scale.set(1, 0.8, 1);
+      this.object.add(contact);
+      this.joints = [
+        this.hips,
+        this.spine,
+        this.chest,
+        this.head,
+        this.shoulderR,
+        this.elbowR,
+        this.hand,
+        this.shoulderL,
+        this.elbowL,
+        this.handL,
+        this.hipR,
+        this.kneeR,
+        this.ankleR,
+        this.hipL,
+        this.kneeL,
+        this.ankleL
+      ];
+      this.smoothed = this.joints.map(() => new Vector3());
+      this.ringMaterial = new MeshBasicMaterial({ color: look.ring, transparent: true, opacity: 0.32, depthWrite: false });
+      this.ring = new Mesh(new RingGeometry(0.5, 0.53, 64), this.ringMaterial);
       this.ring.rotation.x = -Math.PI / 2;
-      this.ring.position.y = 0.012;
+      this.ring.position.y = 0.01;
       this.object.add(this.ring);
     }
     /** Physics pose → scene. Parent must be the stage's mirrored `world`. */
     apply(pose, dt, time) {
       this.object.position.set(pose.x, 0, pose.z);
       this.object.rotation.y = pose.facing === 1 ? 0 : Math.PI;
+      const racketSport = this.equipment === "racket" || this.equipment === "tennis" || this.equipment === "paddle";
       const run = Math.min(1, pose.speed / 4);
-      this.phase += dt * (6 + pose.speed * 2.2);
-      const stride = Math.sin(this.phase) * 0.75 * run;
-      const bounce = Math.abs(Math.cos(this.phase)) * 0.05 * run;
-      const crouch = Math.max(pose.crouch, 0.25) - run * 0.1;
-      this.hips.position.y = 0.94 - crouch * 0.14 + bounce;
-      this.hipR.rotation.set(-stride - crouch * 0.5, 0, 0);
-      this.hipL.rotation.set(stride - crouch * 0.5, 0, 0);
-      this.kneeR.rotation.x = Math.max(0, stride) * 1.1 + crouch * 0.9;
-      this.kneeL.rotation.x = Math.max(0, -stride) * 1.1 + crouch * 0.9;
-      this.spine.rotation.set(0.12 + crouch * 0.25 + run * 0.12, 0, -pose.lateral * 0.12 * run);
-      this.head.rotation.set(-0.15 - crouch * 0.2, 0, 0);
-      this.shoulderL.rotation.set(-stride * 0.6 - 0.2, 0, 0.25);
-      this.elbowL.rotation.set(-0.6, 0, 0);
-      this.shoulderR.rotation.set(-0.5, 0, -0.35);
-      this.elbowR.rotation.set(-0.9, 0, 0);
-      this.hand.rotation.set(0, 0, 0);
-      if (pose.swing) this.poseSwing(pose.swing, pose.swingT);
+      this.phase += dt * (6.5 + pose.speed * 2.1);
+      const stride = Math.sin(this.phase) * 0.72 * run;
+      const bounce = Math.abs(Math.cos(this.phase)) * 0.045 * run;
+      const crouch = Math.max(pose.crouch, 0.2) - run * 0.12;
+      const still = 1 - run;
+      const hop = racketSport ? Math.max(0, Math.sin(time * 4.6)) * 0.012 * crouch * still : 0;
+      let leanTarget = 0;
+      let turnTarget = 0;
+      if (pose.ball && pose.swing) {
+        const dx = (pose.ball.x - pose.x) * pose.facing;
+        leanTarget = Math.max(-1, Math.min(1, dx / 1.4));
+        turnTarget = leanTarget * 0.35;
+      }
+      const k = 1 - Math.exp(-12 * dt);
+      this.lean += (leanTarget - this.lean) * k;
+      this.turn += (turnTarget - this.turn) * k;
+      this.hips.position.set(0, HIP_Y - crouch * 0.17 + bounce + hop, 0);
+      this.hips.rotation.set(0, this.turn * 0.4, 0);
+      const spread = (racketSport ? 0.2 : 0.08) * crouch * still;
+      this.hipR.rotation.set(-stride - crouch * 0.7, 0, spread + this.lean * 0.12);
+      this.hipL.rotation.set(stride - crouch * 0.7, 0, -spread + this.lean * 0.12);
+      this.kneeR.rotation.set(Math.max(0, stride) * 1.15 + crouch * 1.3, 0, 0);
+      this.kneeL.rotation.set(Math.max(0, -stride) * 1.15 + crouch * 1.3, 0, 0);
+      this.plantFeet(run);
+      const lateralLean = -pose.lateral * pose.facing * 0.1 * run;
+      this.spine.rotation.set(0.1 + crouch * 0.3 + run * 0.12, this.turn * 0.4, lateralLean - this.lean * 0.18);
+      this.chest.rotation.set(0.04 + crouch * 0.06, this.turn * 0.15, -this.lean * 0.06);
+      this.head.rotation.set(-0.12 - crouch * 0.2 - run * 0.1, -this.turn * 0.5, this.lean * 0.12);
+      if (racketSport) {
+        this.shoulderR.rotation.set(-0.55 * still - stride * 0.35 * run - 0.2 * run, 0, 0.42 * still + 0.12);
+        this.elbowR.rotation.set(-1.45 * still - 1.1 * run, 0, 0);
+        this.hand.rotation.set(-0.25 * still, 0, 0.55 * still);
+        this.shoulderL.rotation.set(-0.5 * still + stride * 0.55 * run - 0.1, 0, -0.32 * still - 0.12);
+        this.elbowL.rotation.set(-1.25 * still - 1.15 * run, 0, 0);
+      } else {
+        this.shoulderR.rotation.set(-0.35 - stride * 0.6, 0, 0.14);
+        this.elbowR.rotation.set(-0.7 - run * 0.6, 0, 0);
+        this.hand.rotation.set(0, 0, 0);
+        this.shoulderL.rotation.set(-0.2 + stride * 0.6, 0, -0.14);
+        this.elbowL.rotation.set(-0.5 - run * 0.7, 0, 0);
+      }
+      this.handL.rotation.set(0, 0, 0);
+      if (pose.swing) this.poseSwing(pose.swing, Math.max(0, Math.min(1, pose.swingT)));
       if (pose.celebrate > 0) {
-        const c = pose.celebrate;
-        this.shoulderR.rotation.set(-Math.PI * 0.95 * c, 0, -0.3 * c);
-        this.shoulderL.rotation.set(-Math.PI * 0.9 * c, 0, 0.3 * c);
-        this.elbowR.rotation.x = -0.3 * c;
-        this.elbowL.rotation.x = -0.3 * c;
-        this.hips.position.y += Math.abs(Math.sin(time * 9)) * 0.12 * c;
+        const c = Math.min(1, pose.celebrate);
+        const pump = Math.abs(Math.sin(time * 7));
+        this.shoulderR.rotation.set(-Math.PI * 0.92 * c, 0, 0.2 * c);
+        this.elbowR.rotation.set(-0.5 * c - pump * 0.3 * c, 0, 0);
+        this.shoulderL.rotation.set(-0.8 * c, 0, -0.5 * c);
+        this.elbowL.rotation.set(-1.9 * c, 0, 0);
+        this.spine.rotation.x -= 0.15 * c;
+        this.head.rotation.x -= 0.25 * c;
+        this.hips.position.y += pump * 0.07 * c;
       }
       if (pose.dejected > 0) {
-        const d = pose.dejected;
-        this.spine.rotation.x += 0.35 * d;
-        this.head.rotation.x += 0.5 * d;
-        this.shoulderR.rotation.x *= 1 - d * 0.7;
+        const d = Math.min(1, pose.dejected);
+        this.spine.rotation.x += 0.28 * d;
+        this.chest.rotation.x += 0.12 * d;
+        this.head.rotation.x += 0.45 * d;
+        this.shoulderR.rotation.x *= 1 - d * 0.75;
+        this.shoulderL.rotation.x *= 1 - d * 0.75;
+        this.elbowR.rotation.x *= 1 - d * 0.6;
+        this.elbowL.rotation.x *= 1 - d * 0.6;
       }
-      this.ringMaterial.opacity = 0.45 + Math.sin(time * 3) * 0.15;
+      if (this.ponytail) this.ponytail.rotation.set(0.45 + bounce * 4 + run * 0.35, 0, Math.sin(this.phase) * 0.25 * run);
+      this.smooth(dt);
     }
-    /** Recolour the player ring and shirt badge (e.g. when sides swap at the innings break). */
+    /**
+     * Critically damp every joint toward its target (≈35 ms). Strokes stay crisp, but discrete
+     * changes — a swing ending, an engine snapping the stroke to contact — blend instead of popping.
+     */
+    smooth(dt) {
+      const k = this.primed ? 1 - Math.exp(-28 * Math.max(0, dt)) : 1;
+      this.primed = true;
+      this.joints.forEach((joint, i) => {
+        const prev = this.smoothed[i];
+        const r = joint.rotation;
+        prev.set(prev.x + (r.x - prev.x) * k, prev.y + (r.y - prev.y) * k, prev.z + (r.z - prev.z) * k);
+        r.set(prev.x, prev.y, prev.z);
+      });
+      this.hipsY += (this.hips.position.y - this.hipsY) * k;
+      this.hips.position.y = this.hipsY;
+    }
+    /** Recolour the player identity (e.g. when sides swap at the innings break). */
     setRing(color) {
       this.ringMaterial.color.setHex(color);
-      this.badgeMaterial.color.setHex(color);
+      this.trimMaterial.color.setHex(color);
+    }
+    /** Keep soles flat on the floor whatever the hips and knees do (toe-off only while running). */
+    plantFeet(run) {
+      for (const [hip, knee, ankle] of [
+        [this.hipR, this.kneeR, this.ankleR],
+        [this.hipL, this.kneeL, this.ankleL]
+      ]) {
+        const pitch = hip.rotation.x + knee.rotation.x;
+        ankle.rotation.set(-pitch * (1 - run * 0.55), 0, -hip.rotation.z);
+      }
     }
     poseSwing(kind, t) {
-      const e = t < 0.45 ? (t / 0.45) ** 1.6 * 0.6 : 0.6 + (t - 0.45) / 0.55 * 0.4;
-      const twist = (a, b) => a + (b - a) * e;
+      const e = t < CONTACT_T ? 0.6 * (t / CONTACT_T) ** 1.7 : 0.6 + 0.4 * (1 - (1 - (t - CONTACT_T) / (1 - CONTACT_T)) ** 2);
+      const lerp2 = (a, b) => a + (b - a) * e;
+      const extend = Math.exp(-(((t - CONTACT_T) / 0.2) ** 2));
+      const key = (load, hit, finish2) => t < CONTACT_T ? load + (hit - load) * (t / CONTACT_T) ** 1.6 : hit + (finish2 - hit) * (1 - (1 - (t - CONTACT_T) / (1 - CONTACT_T)) ** 2);
       switch (kind) {
         case "forehand":
-          this.spine.rotation.y = twist(0.7, -0.8);
-          this.shoulderR.rotation.set(-1.2, twist(1.4, -1.3), -0.4);
-          this.elbowR.rotation.set(-0.5, 0, 0);
-          this.hand.rotation.set(0, 0, twist(-0.4, 0.4));
+          this.hips.rotation.y += lerp2(0.45, -0.5);
+          this.spine.rotation.y += lerp2(0.7, -0.85);
+          this.shoulderR.rotation.set(-1.35, lerp2(1.25, -1.15), 0.2);
+          this.elbowR.rotation.set(-1.1 + extend * 0.8, 0, 0);
+          this.hand.rotation.set(-0.4, 0, lerp2(1.1, -0.4));
+          this.shoulderL.rotation.set(-1, lerp2(-0.5, 0.6), -0.3);
+          this.elbowL.rotation.set(-1.2, 0, 0);
+          this.lunge(extend, 1);
           break;
         case "backhand":
-          this.spine.rotation.y = twist(-0.9, 0.6);
-          this.shoulderR.rotation.set(-1.3, twist(-1.2, 1.2), 0.3);
-          this.elbowR.rotation.set(-0.35, 0, 0);
-          this.hand.rotation.set(0, 0, twist(0.6, -0.4));
+          this.hips.rotation.y += lerp2(-0.5, 0.35);
+          this.spine.rotation.y += lerp2(-0.85, 0.7);
+          this.shoulderR.rotation.set(-1.4, lerp2(-1.3, 0.55), -0.25);
+          this.elbowR.rotation.set(-1.3 + extend * 0.9, 0, 0);
+          this.hand.rotation.set(-0.3, 0, lerp2(-0.9, 0.5));
+          this.shoulderL.rotation.set(-0.7, lerp2(0.5, -0.3), -0.2);
+          this.elbowL.rotation.set(-1.3, 0, 0);
+          this.lunge(extend, -1);
           break;
         case "smash":
-        case "serve":
-          this.spine.rotation.x = twist(-0.25, 0.45);
-          this.shoulderR.rotation.set(twist(-3, -0.4), 0, -0.25);
-          this.elbowR.rotation.set(twist(-1.4, -0.1), 0, 0);
-          this.shoulderL.rotation.set(twist(-2.6, -0.6), 0, 0.3);
+        case "serve": {
+          const jump = kind === "smash" ? Math.sin(Math.min(1, t * 1.25) * Math.PI) * 0.12 : 0;
+          this.hips.position.y += jump;
+          this.hipR.rotation.x += jump * 2.5;
+          this.hipL.rotation.x -= jump * 1.5;
+          this.spine.rotation.x += key(-0.32, -0.05, 0.45);
+          this.spine.rotation.y += key(0.55, 0, -0.45);
+          this.chest.rotation.x += key(-0.2, 0, 0.2);
+          this.shoulderR.rotation.set(key(-2.3, -2.85, -0.5), 0, key(0.85, 0.15, 0.05));
+          this.elbowR.rotation.set(key(-2.1, -0.15, -0.35), 0, 0);
+          this.hand.rotation.set(key(-1, 0.25, 0.6), 0, 0);
+          this.shoulderL.rotation.set(key(-2.7, -1.6, -0.4), 0, key(-0.3, -0.4, -0.5));
+          this.elbowL.rotation.set(key(-0.3, -1, -1.5), 0, 0);
           break;
+        }
         case "flick":
+          this.spine.rotation.x += lerp2(0.15, -0.05);
+          this.shoulderR.rotation.set(lerp2(0.4, -1.5), 0, 0.3);
+          this.elbowR.rotation.set(lerp2(-0.5, -0.9) + extend * 0.3, 0, 0);
+          this.hand.rotation.set(lerp2(0.6, -0.6), 0, 0.3);
+          this.shoulderL.rotation.set(-0.9, 0, -0.35);
+          this.elbowL.rotation.set(-1, 0, 0);
+          this.lunge(extend * 0.7, 0);
+          break;
         case "defend":
-          this.shoulderR.rotation.set(twist(-0.4, -1.4), 0, -0.3);
-          this.elbowR.rotation.set(twist(-1.2, -0.6), 0, 0);
+          this.shoulderR.rotation.set(lerp2(-0.4, -1.4), 0, -0.3);
+          this.elbowR.rotation.set(lerp2(-1.2, -0.6), 0, 0);
           break;
         case "bowl":
-          this.spine.rotation.x = twist(-0.3, 0.6);
-          this.shoulderR.rotation.set(twist(1.2, -4.6), 0, -0.1);
+          this.spine.rotation.x += lerp2(-0.3, 0.6);
+          this.shoulderR.rotation.set(lerp2(1.2, -4.6), 0, -0.1);
           this.elbowR.rotation.set(0, 0, 0);
-          this.shoulderL.rotation.set(twist(-3, 0.4), 0, 0.3);
+          this.shoulderL.rotation.set(lerp2(-3, 0.4), 0, 0.3);
           break;
         case "drive":
         case "loft":
-          this.spine.rotation.y = twist(0.5, -0.4);
-          this.shoulderR.rotation.set(twist(-2.2, kind === "loft" ? -2.6 : -0.9), twist(0.6, -0.4), -0.2);
-          this.shoulderL.rotation.set(twist(-2, kind === "loft" ? -2.4 : -0.8), twist(0.6, -0.4), 0.2);
+          this.spine.rotation.y += lerp2(0.5, -0.4);
+          this.shoulderR.rotation.set(lerp2(-2.2, kind === "loft" ? -2.6 : -0.9), lerp2(0.6, -0.4), -0.2);
+          this.shoulderL.rotation.set(lerp2(-2, kind === "loft" ? -2.4 : -0.8), lerp2(0.6, -0.4), 0.2);
           this.elbowR.rotation.set(-0.3, 0, 0);
           this.elbowL.rotation.set(-0.3, 0, 0);
           break;
         case "pull":
-          this.spine.rotation.y = twist(0.9, -1);
-          this.shoulderR.rotation.set(-1.5, twist(1.3, -1.4), 0);
-          this.shoulderL.rotation.set(-1.4, twist(1.1, -1.2), 0);
+          this.spine.rotation.y += lerp2(0.9, -1);
+          this.shoulderR.rotation.set(-1.5, lerp2(1.3, -1.4), 0);
+          this.shoulderL.rotation.set(-1.4, lerp2(1.1, -1.2), 0);
           break;
       }
+      this.plantFeet(0);
+    }
+    /** Step into the shot: the racket-side leg drives forward and the stance drops at contact. */
+    lunge(amount, side) {
+      const lead = side === -1 ? this.hipL : this.hipR;
+      const leadKnee = side === -1 ? this.kneeL : this.kneeR;
+      const back = side === -1 ? this.hipR : this.hipL;
+      lead.rotation.x -= amount * 0.55;
+      leadKnee.rotation.x += amount * 0.35;
+      back.rotation.x += amount * 0.3;
+      this.hips.position.y -= amount * 0.05;
+      this.spine.rotation.x += amount * 0.12;
     }
   };
+  function lathe(points, segments = 20) {
+    return new LatheGeometry(points.map(([r, y]) => new Vector2(r, y)), segments);
+  }
+  function sampleRadius(radii, t) {
+    const scaled = t * (radii.length - 1);
+    const i = Math.min(radii.length - 2, Math.floor(scaled));
+    const f = scaled - i;
+    const s = f * f * (3 - 2 * f);
+    return radii[i] + (radii[i + 1] - radii[i]) * s;
+  }
+  function limb(length, radii) {
+    const top = radii[0];
+    const bottom = radii[radii.length - 1];
+    const points = [];
+    for (let i = 0; i <= 4; i += 1) {
+      const a = i / 4 * (Math.PI / 2);
+      points.push([bottom * Math.sin(a), -length - bottom * Math.cos(a)]);
+    }
+    for (let i = 11; i >= 1; i -= 1) {
+      const t = i / 12;
+      points.push([sampleRadius(radii, t), -t * length]);
+    }
+    for (let i = 0; i <= 4; i += 1) {
+      const a = i / 4 * (Math.PI / 2);
+      points.push([top * Math.cos(a), top * Math.sin(a)]);
+    }
+    return lathe(points, 18);
+  }
+  function sleeve(yTop, yBottom, rTop, rBottom) {
+    return lathe([
+      [rBottom * 0.8, yBottom + 2e-3],
+      [rBottom, yBottom],
+      [rBottom, yBottom + 0.01],
+      [rTop, yTop - 4e-3],
+      [rTop * 0.82, yTop + 0.01]
+    ], 20);
+  }
+  function createShoe(upper, sole, trim) {
+    const shoe = new Group();
+    const body = new Mesh(new CapsuleGeometry(0.048, 0.17, 6, 14), upper);
+    body.rotation.x = Math.PI / 2;
+    body.scale.set(1, 1, 0.9);
+    body.position.set(0, -0.045, 0.05);
+    const heel = new Mesh(new SphereGeometry(0.052, 14, 10), upper);
+    heel.position.set(0, -0.03, -0.03);
+    const base = new Mesh(new BoxGeometry(0.1, 0.026, 0.285), sole);
+    base.position.set(0, -0.085, 0.05);
+    const stripe = new Mesh(new BoxGeometry(0.102, 0.014, 0.13), trim);
+    stripe.position.set(0, -0.05, 0.05);
+    for (const mesh of [body, heel, base, stripe]) mesh.castShadow = true;
+    shoe.add(body, heel, base, stripe);
+    return shoe;
+  }
+  var shadowTexture = null;
+  function contactShadowTexture() {
+    if (shadowTexture) return shadowTexture;
+    shadowTexture = canvasTexture(128, 128, (ctx, w, h) => {
+      const g = ctx.createRadialGradient(w / 2, h / 2, 0, w / 2, h / 2, w / 2);
+      g.addColorStop(0, "rgba(0,0,0,0.75)");
+      g.addColorStop(0.45, "rgba(0,0,0,0.35)");
+      g.addColorStop(1, "rgba(0,0,0,0)");
+      ctx.fillStyle = g;
+      ctx.fillRect(0, 0, w, h);
+    });
+    return shadowTexture;
+  }
+  var stringTexture = null;
+  function racketStrings() {
+    if (stringTexture) return stringTexture;
+    stringTexture = canvasTexture(128, 160, (ctx, w, h) => {
+      ctx.clearRect(0, 0, w, h);
+      ctx.strokeStyle = "rgba(245,245,240,0.9)";
+      ctx.lineWidth = 1.4;
+      for (let x = 4; x < w; x += 8) {
+        ctx.beginPath();
+        ctx.moveTo(x, 0);
+        ctx.lineTo(x, h);
+        ctx.stroke();
+      }
+      for (let y = 4; y < h; y += 8) {
+        ctx.beginPath();
+        ctx.moveTo(0, y);
+        ctx.lineTo(w, y);
+        ctx.stroke();
+      }
+    });
+    return stringTexture;
+  }
   function createEquipment(kind) {
     const group = new Group();
     const grip = standard(1908518, 0.6);
     if (kind === "none") return group;
     if (kind === "bat") {
-      const handle = new Mesh(new CylinderGeometry(0.018, 0.018, 0.28, 10), grip);
-      handle.position.y = -0.1;
+      const handle2 = new Mesh(new CylinderGeometry(0.018, 0.018, 0.28, 10), grip);
+      handle2.position.y = -0.1;
       const blade = new Mesh(new BoxGeometry(0.11, 0.56, 0.045), standard(15191964, 0.55));
       blade.position.y = -0.5;
       blade.castShadow = true;
-      group.add(handle, blade);
+      group.add(handle2, blade);
       return group;
     }
     if (kind === "ball") {
@@ -32075,31 +34649,89 @@ void main() {
       group.add(ball);
       return group;
     }
+    if (kind === "paddle") {
+      const bat = new Group();
+      bat.rotation.x = -0.35;
+      const wood = standard(13149294, 0.5);
+      const handle2 = new Mesh(new CylinderGeometry(0.014, 0.018, 0.1, 12), wood);
+      handle2.position.y = -0.02;
+      const red = new Mesh(new CylinderGeometry(0.076, 0.076, 4e-3, 32), standard(11016234, 0.6));
+      red.rotation.x = Math.PI / 2;
+      red.position.set(0, -0.14, 4e-3);
+      const black = new Mesh(new CylinderGeometry(0.076, 0.076, 4e-3, 32), standard(855826, 0.6));
+      black.rotation.x = Math.PI / 2;
+      black.position.set(0, -0.14, -4e-3);
+      const edge = new Mesh(new TorusGeometry(0.076, 3e-3, 6, 32), wood);
+      edge.position.set(0, -0.14, 0);
+      for (const mesh of [handle2, red, black]) mesh.castShadow = true;
+      bat.add(handle2, red, black, edge);
+      group.add(bat);
+      return group;
+    }
     const tennis = kind === "tennis";
-    const shaftLength = tennis ? 0.3 : 0.36;
-    const shaft = new Mesh(new CylinderGeometry(0.012, 0.016, shaftLength, 8), grip);
-    shaft.position.y = -shaftLength / 2 - 0.02;
-    group.add(shaft);
-    const frameColor = tennis ? 2239032 : 14212582;
-    const frame = new Mesh(
-      new TorusGeometry(tennis ? 0.13 : 0.11, tennis ? 0.014 : 8e-3, 8, 28),
-      new MeshStandardMaterial({ color: frameColor, roughness: 0.3, metalness: 0.5 })
-    );
-    frame.scale.set(0.8, 1.05, 1);
-    frame.position.y = -shaftLength - (tennis ? 0.13 : 0.11);
+    const racket = new Group();
+    racket.rotation.x = -0.5;
+    racket.position.y = -0.03;
+    group.add(racket);
+    const frameMaterial = new MeshPhysicalMaterial({ color: tennis ? 2041395 : 2303534, roughness: 0.25, metalness: 0.3, clearcoat: 1, clearcoatRoughness: 0.2 });
+    const accent = standard(tennis ? 14217802 : 15222588, 0.35);
+    const wrap = standard(15921386, 0.85);
+    const handleLength = tennis ? 0.18 : 0.2;
+    const handle = new Mesh(new CylinderGeometry(tennis ? 0.016 : 0.013, tennis ? 0.017 : 0.014, handleLength, 10), wrap);
+    handle.position.y = -handleLength / 2 + 0.05;
+    const butt = new Mesh(new CylinderGeometry(tennis ? 0.019 : 0.016, tennis ? 0.019 : 0.016, 0.012, 10), accent);
+    butt.position.y = 0.055;
+    racket.add(handle, butt);
+    const shaftTop = -handleLength + 0.05;
+    const shaftLength = tennis ? 0.1 : 0.25;
+    const shaft = new Mesh(new CylinderGeometry(tennis ? 0.011 : 35e-4, tennis ? 0.013 : 45e-4, shaftLength, 8), frameMaterial);
+    shaft.position.y = shaftTop - shaftLength / 2;
+    racket.add(shaft);
+    const headW = tennis ? 0.13 : 0.1;
+    const headH = tennis ? 0.165 : 0.125;
+    const headCenter = shaftTop - shaftLength - headH + (tennis ? 0.02 : 4e-3);
+    const ring = new EllipseCurve(0, 0, headW, headH, 0, Math.PI * 2, false, 0);
+    const path = new CatmullRomCurve3(ring.getPoints(48).map((p) => new Vector3(p.x, p.y, 0)), true);
+    const frame = new Mesh(new TubeGeometry(path, 64, tennis ? 0.011 : 55e-4, 8, true), frameMaterial);
+    frame.position.y = headCenter;
     frame.castShadow = true;
     const strings = new Mesh(
-      new CircleGeometry(tennis ? 0.125 : 0.105, 24),
-      new MeshStandardMaterial({ color: 16052714, transparent: true, opacity: 0.35, side: DoubleSide })
+      new CircleGeometry(1, 40),
+      new MeshStandardMaterial({ map: racketStrings(), transparent: true, alphaTest: 0.05, side: DoubleSide, roughness: 0.6 })
     );
-    strings.scale.copy(frame.scale);
-    strings.position.copy(frame.position);
-    group.add(frame, strings);
+    strings.scale.set(headW * 0.97, headH * 0.97, 1);
+    strings.position.y = headCenter;
+    racket.add(frame, strings);
+    if (tennis) {
+      for (const side of [-1, 1]) {
+        const arm = new Mesh(new CylinderGeometry(9e-3, 9e-3, 0.1, 8), frameMaterial);
+        arm.position.set(side * 0.03, shaftTop - shaftLength - 0.02, 0);
+        arm.rotation.z = side * 0.5;
+        racket.add(arm);
+      }
+    } else {
+      const tJoint = new Mesh(new CylinderGeometry(7e-3, 6e-3, 0.03, 8), accent);
+      tJoint.position.y = shaftTop - shaftLength - 5e-3;
+      racket.add(tJoint);
+    }
     return group;
   }
 
-  // ../../games/engine/three/effects.ts
+  // games/engine/three/effects.ts
   init_three_module();
+  var dot = null;
+  function dotTexture() {
+    if (dot) return dot;
+    dot = canvasTexture(64, 64, (ctx, w, h) => {
+      const g = ctx.createRadialGradient(w / 2, h / 2, 0, w / 2, h / 2, w / 2);
+      g.addColorStop(0, "rgba(255,255,255,1)");
+      g.addColorStop(0.35, "rgba(255,255,255,0.6)");
+      g.addColorStop(1, "rgba(255,255,255,0)");
+      ctx.fillStyle = g;
+      ctx.fillRect(0, 0, w, h);
+    });
+    return dot;
+  }
   var BallVisual = class {
     constructor(style, trailColor) {
       this.object = new Group();
@@ -32199,7 +34831,7 @@ void main() {
       geometry.setAttribute("color", new BufferAttribute(this.colors, 3));
       this.object = new Points(
         geometry,
-        new PointsMaterial({ size: 0.09, vertexColors: true, transparent: true, depthWrite: false, blending: AdditiveBlending })
+        new PointsMaterial({ size: 0.07, map: dotTexture(), alphaTest: 0.01, vertexColors: true, transparent: true, depthWrite: false, blending: AdditiveBlending })
       );
       this.object.frustumCulled = false;
       for (let i = 0; i < this.capacity; i += 1) {
@@ -32217,7 +34849,7 @@ void main() {
         const phi = Math.acos(2 * Math.random() - 1);
         const s = speed * (0.4 + Math.random() * 0.6);
         p.velocity.set(Math.sin(phi) * Math.cos(theta) * s, Math.abs(Math.cos(phi)) * s, Math.sin(phi) * Math.sin(theta) * s);
-        p.max = 0.35 + Math.random() * 0.35;
+        p.max = 0.22 + Math.random() * 0.22;
         p.life = p.max;
         this.colors[index * 3] = c.r;
         this.colors[index * 3 + 1] = c.g;
@@ -32246,19 +34878,19 @@ void main() {
     constructor(color) {
       this.strength = 0;
       this.material = new MeshBasicMaterial({ color, transparent: true, opacity: 0, depthWrite: false, side: DoubleSide });
-      this.object = new Mesh(new RingGeometry(0.22, 0.3, 36), this.material);
+      this.object = new Mesh(new RingGeometry(0.24, 0.27, 48), this.material);
       this.object.rotation.x = -Math.PI / 2;
     }
     update(target, groundY, dt, time) {
       this.strength += ((target ? 1 : 0) - this.strength) * Math.min(1, dt * 8);
       this.object.visible = this.strength > 0.02;
       if (target) this.object.position.set(target.x, groundY + 0.01, target.z);
-      this.object.scale.setScalar(1 + Math.sin(time * 8) * 0.12);
-      this.material.opacity = this.strength * 0.7;
+      this.object.scale.setScalar(1 + Math.sin(time * 5) * 0.05);
+      this.material.opacity = this.strength * 0.45;
     }
   };
 
-  // ../../games/engine/three/textures.ts
+  // games/engine/three/textures.ts
   init_three_module();
   function rng(seed) {
     let s = seed >>> 0;
@@ -32424,17 +35056,6 @@ void main() {
     }
     return finish(c?.canvas ?? null, 1, 1);
   }
-  function rubberFloorTexture(base, repeat = 6) {
-    const c = makeCanvas(512, 512);
-    if (c) {
-      const { ctx } = c;
-      ctx.fillStyle = rgb(base);
-      ctx.fillRect(0, 0, 512, 512);
-      blotches(ctx, 512, 512, 20, "rgba(255,255,255,0.025)", 140, 41);
-      grain(ctx, 512, 512, 12, 42);
-    }
-    return finish(c?.canvas ?? null, repeat, repeat);
-  }
   function roughnessNoise(repeat = 8, seed = 51) {
     const c = makeCanvas(256, 256);
     if (c) {
@@ -32447,7 +35068,7 @@ void main() {
     return finish(c?.canvas ?? null, repeat, repeat, false);
   }
 
-  // ../../games/cricket/CricketView.ts
+  // games/cricket/CricketView.ts
   var FANS = [1789852, 4114175, 16041282, 16052714];
   var P1 = 4114175;
   var P2 = 16747069;
@@ -32652,14 +35273,15 @@ void main() {
     }
   };
 
-  // ../../games/engine/difficulty.ts
+  // games/engine/difficulty.ts
   function aiTuning(difficulty) {
     if (difficulty === "easy") return { speed: 3.6, error: 0.7, reaction: 0.24, smashChance: 0.08 };
     if (difficulty === "hard") return { speed: 7.8, error: 0.12, reaction: 0.05, smashChance: 0.32 };
     return { speed: 5.5, error: 0.32, reaction: 0.12, smashChance: 0.18 };
   }
 
-  // ../../games/engine/rally.ts
+  // games/engine/rally.ts
+  var SWING_CONTACT = 0.42;
   var SWING_DURATION = 0.42;
   var PENDING_WINDOW = 0.38;
   var OTHER2 = { player: "opponent", opponent: "player" };
@@ -32683,6 +35305,7 @@ void main() {
       this.serveClock = 0;
       this.aiClock = 0;
       this.pending = { player: null, opponent: null };
+      this.rallyShots = 0;
       this.lock = { player: 0, opponent: 0 };
       this.prediction = { intercept: null, landing: null };
       this.aiPlan = { offsetX: 0, swingAt: 0.5, shot: "forehand", aimX: 0 };
@@ -32901,6 +35524,8 @@ void main() {
       };
     }
     beginServe() {
+      this.rallyShots = 0;
+      gameBus.publish({ rally: 0 });
       if (this.winner) return;
       this.phase = "serve";
       this.paused = false;
@@ -32933,6 +35558,8 @@ void main() {
       }
     }
     serve(side, intensity, aim) {
+      this.rallyShots = 1;
+      gameBus.publish({ rally: 1 });
       const { court } = this.spec;
       const dir = side === "player" ? 1 : -1;
       const serverX = this.serveX(side);
@@ -32944,7 +35571,7 @@ void main() {
         z: court.netZ + dir * depth
       };
       this.athletes[side].swing = this.spec.id === "tennis" ? "serve" : "flick";
-      this.athletes[side].swingT = 0.3;
+      this.athletes[side].swingT = SWING_CONTACT;
       this.lastQuality = 1;
       this.launch(side, "serve", target, this.spec.shots.serve, intensity);
       this.serving = true;
@@ -33094,6 +35721,8 @@ void main() {
       return side === "opponent" && this.mode === "single";
     }
     strike(side, kind, intensity, aim, quality, call) {
+      this.rallyShots += 1;
+      gameBus.publish({ rally: this.rallyShots });
       const { court, contact } = this.spec;
       let shot = kind;
       if (kind === "smash" && this.ball.y < contact.smashMin) shot = "clear";
@@ -33116,6 +35745,9 @@ void main() {
       }
       this.lastQuality = quality;
       this.launch(side, shot, target, profile, intensity);
+      const athlete = this.athletes[side];
+      athlete.swing = shot === "smash" || shot === "clear" && this.spec.id === "badminton" ? "smash" : shot === "flick" || shot === "backhand" || shot === "forehand" ? shot : athlete.swing ?? "forehand";
+      athlete.swingT = SWING_CONTACT;
       this.serving = false;
       this.lock[side] = 0.25;
       const label = shotLabel(shot, this.spec.id);
@@ -33381,7 +36013,7 @@ void main() {
     }
   }
 
-  // ../../games/engine/three/rallyView.ts
+  // games/engine/three/rallyView.ts
   init_three_module();
   var BADMINTON_FANS = [9272319, 3832789, 16052714];
   var TENNIS_FANS = [3046735, 16052714, 5980044];
@@ -33402,8 +36034,17 @@ void main() {
       if (tennis) this.buildTennis();
       else this.buildBadminton();
       const equipment = tennis ? "tennis" : "racket";
-      this.near = new Athlete({ shirt: theme.playerShirt, shorts: 1909555, skin: 14263167, hair: 2759698, ring: theme.ringPlayer, equipment });
-      this.far = new Athlete({ shirt: theme.opponentShirt, shorts: 15921906, skin: 11039567, hair: 1314829, ring: theme.ringOpponent, equipment });
+      this.near = new Athlete({ shirt: theme.playerShirt, shorts: 1909555, skin: 14263167, hair: 2759698, ring: theme.ringPlayer, equipment, shoes: 16053490 });
+      this.far = new Athlete({
+        shirt: theme.opponentShirt,
+        shorts: 2303535,
+        skin: 11039567,
+        hair: 1314829,
+        ring: theme.ringOpponent,
+        equipment,
+        shoes: 16053490,
+        hairStyle: "ponytail"
+      });
       this.stage.world.add(this.near.object, this.far.object);
       this.ball = new BallVisual(tennis ? "tennis" : "shuttle", tennis ? 15335274 : 13621503);
       this.marker = new LandingMarker(theme.ringPlayer);
@@ -33414,8 +36055,8 @@ void main() {
     }
     render(frame, dt, time) {
       const { near, far } = { near: frame.players.player, far: frame.players.opponent };
-      this.near.apply({ ...near, facing: 1, crouch: frame.live ? 0.55 : 0.3 }, dt, time);
-      this.far.apply({ ...far, facing: -1, crouch: frame.live ? 0.55 : 0.3 }, dt, time);
+      this.near.apply({ ...near, facing: 1, crouch: frame.live ? 0.6 : 0.32, ball: frame.ball }, dt, time);
+      this.far.apply({ ...far, facing: -1, crouch: frame.live ? 0.6 : 0.32, ball: frame.ball }, dt, time);
       if (frame.phase !== this.lastPhase && frame.phase === "serve") this.ball.clearTrail();
       if (frame.phase !== this.lastPhase && (frame.phase === "point" || frame.phase === "matchover")) {
         cheerCrowd(frame.phase === "matchover" ? 1.2 : 0.8);
@@ -33423,7 +36064,7 @@ void main() {
       this.lastPhase = frame.phase;
       this.ball.update(frame.ball, 0, frame.live, frame.heat);
       for (const impact of frame.impacts) {
-        this.sparks.burst(impact.x, impact.y, impact.z, impact.color, Math.round(14 + impact.power * 26), 2 + impact.power * 3);
+        this.sparks.burst(impact.x, impact.y, impact.z, impact.color, Math.round(6 + impact.power * 12), 1.2 + impact.power * 2.2);
       }
       frame.impacts.length = 0;
       if (frame.kick > 0) {
@@ -33657,7 +36298,7 @@ void main() {
     }
   };
 
-  // ../../games/table-tennis/TableTennisPhysics.ts
+  // games/table-tennis/TableTennisPhysics.ts
   var TABLE = {
     length: 2.74,
     width: 1.525,
@@ -33934,7 +36575,7 @@ void main() {
     };
   }
 
-  // ../../games/table-tennis/TableTennisAI.ts
+  // games/table-tennis/TableTennisAI.ts
   function createOpponent() {
     return {
       x: 0,
@@ -34036,7 +36677,7 @@ void main() {
     return current2 + Math.sign(delta) * step;
   }
 
-  // ../../games/table-tennis/TableTennisAudio.ts
+  // games/table-tennis/TableTennisAudio.ts
   var current = null;
   function getTableAudio() {
     current ??= new TableTennisAudio();
@@ -34122,11 +36763,14 @@ void main() {
     }
   };
 
-  // ../../games/table-tennis/TableTennisMatch.ts
+  // games/table-tennis/TableTennisMatch.ts
   var PENDING_WINDOW2 = 0.45;
   var ARM_LEAD = 0.12;
   var STROKE_COOLDOWN = 0.12;
   var SWING_WINDOW_MS = 520;
+  var HIT_STOP = 0.06;
+  var SERVE_HIT_STOP = 0.04;
+  var HIT_ZONE = 0.8;
   var OTHER3 = { player: "opponent", opponent: "player" };
   var TableTennisMatch = class {
     constructor(difficulty, mode2 = "single", controls = null) {
@@ -34150,6 +36794,7 @@ void main() {
       this.justSwung = false;
       this.pending = { player: null, opponent: null };
       this.rallyHits = 0;
+      this.hitStop = 0;
       this.opponent = createOpponent();
       this.ball = tossBall("player", 0);
       this.prevBall = this.ball;
@@ -34161,6 +36806,11 @@ void main() {
         playerAngle: 0,
         strokeKind: null,
         strokeAge: 1,
+        armedAge: -1,
+        contactAge: 9,
+        contact: { x: 0, y: TABLE.surfaceY + 0.2, z: -TABLE.halfLength },
+        contactSeq: 0,
+        incoming: false,
         opponentX: 0,
         opponentAnim: "ready",
         opponentSwing: 0,
@@ -34186,6 +36836,7 @@ void main() {
       this.cooldown.player = Math.max(0, this.cooldown.player - dt);
       this.cooldown.opponent = Math.max(0, this.cooldown.opponent - dt);
       this.frame.impact = Math.max(0, this.frame.impact - dt * 2.6);
+      this.frame.contactAge += dt;
       for (const command of gameCommands.drain()) {
         if (command === "start") this.start();
         if (command === "pause") this.pause();
@@ -34237,7 +36888,9 @@ void main() {
           if (pending.age > PENDING_WINDOW2) this.pending[side] = null;
         }
       }
-      if (!this.paused && this.phase === "playing") {
+      const frozen = this.hitStop > 0 && !this.paused;
+      if (frozen) this.hitStop = Math.max(0, this.hitStop - dt);
+      if (!this.paused && this.phase === "playing" && !frozen) {
         if (this.versus) this.animateHumanOpponent(dt);
         else {
           trackOpponent(
@@ -34255,7 +36908,7 @@ void main() {
         this.pointClock -= dt;
         if (this.pointClock <= 0) this.beginServe();
       }
-      if (this.phase === "playing") {
+      if (this.phase === "playing" && !frozen) {
         this.frame.trail.push({ x: this.ball.x, y: this.ball.y, z: this.ball.z });
         if (this.frame.trail.length > 16) this.frame.trail.shift();
       }
@@ -34268,6 +36921,8 @@ void main() {
       this.frame.opponentSwing = this.opponent.swing;
       this.frame.opponentHand = this.opponent.hand;
       this.frame.phase = this.paused ? "paused" : this.phase;
+      this.frame.armedAge = this.pending.player ? this.pending.player.age : -1;
+      this.frame.incoming = this.phase === "playing" && this.facts.hitter === "opponent" && this.ball.vz < 0;
     }
     dispose() {
       this.controls?.dispose();
@@ -34285,16 +36940,16 @@ void main() {
       }
       if (this.cooldown[side] > 0) return;
       if (this.phase === "serve" && this.server === side && (hand.action || shot)) {
-        if (side === "player") this.beginStroke(shot ?? "forehand");
-        else this.opponentSwing(shot ?? "forehand");
+        if (side !== "player") this.opponentSwing(shot ?? "forehand");
         const angle = side === "player" ? this.angle : this.opponentAngle;
         this.hitServe(side, Math.max(0.45, shot ? hand.intensity : 0.6), angle, 0);
         return;
       }
       if (shot && this.phase === "playing") {
-        if (side === "player") this.beginStroke(shot);
+        if (side === "player") this.frame.strokeKind = shot;
         else this.opponentSwing(shot);
         if (!this.ballComingTo(side)) {
+          if (side === "player") this.beginStroke(shot);
           this.pending[side] = null;
           getTableAudio().play("swish");
           if (side === "player") inputFor(1).noteDiag("swing ignored: ball not on your side yet");
@@ -34330,11 +36985,15 @@ void main() {
       if (this.facts.hitter === side) return false;
       const x = this.xOf(side);
       const ready = sweptCanStrike(this.prevBall, this.ball, x, side, true, this.facts.bounces) || hitAssistReady(this.ball, x, side, this.facts.bounces, swing.age);
+      if (ready && this.ballStillArriving(side, swing)) return false;
       if (!ready) {
         if (swing.age > PENDING_WINDOW2) {
           this.pending[side] = null;
           this.cooldown[side] = STROKE_COOLDOWN;
-          if (side === "player") inputFor(1).noteDiag("collision checked: miss");
+          if (side === "player") {
+            this.beginStroke(swing.kind);
+            inputFor(1).noteDiag("collision checked: miss");
+          }
         }
         return false;
       }
@@ -34343,6 +37002,18 @@ void main() {
       if (side === "player") inputFor(1).noteDiag("collision checked: hit");
       this.hitReturn(side, swing);
       return true;
+    }
+    /** True while the ball is legal but still short of the hitting zone, and will reach it in time. */
+    ballStillArriving(side, swing) {
+      const b = this.ball;
+      const sign = side === "player" ? -1 : 1;
+      const depth = b.z * sign;
+      if (depth >= HIT_ZONE) return false;
+      const speed = b.vz * sign;
+      if (speed < 1) return false;
+      const arrive = (HIT_ZONE - depth) / speed;
+      const fallsTooLow = b.y + b.vy * arrive - 4.9 * arrive * arrive < TABLE.surfaceY + 0.06;
+      return !fallsTooLow && arrive < PENDING_WINDOW2 - swing.age - 0.04;
     }
     simulate(dt) {
       let left = dt;
@@ -34356,6 +37027,7 @@ void main() {
             if (pending.age > PENDING_WINDOW2) {
               this.pending[side] = null;
               this.cooldown[side] = STROKE_COOLDOWN;
+              if (side === "player") this.beginStroke(pending.kind);
             }
           }
         }
@@ -34377,7 +37049,10 @@ void main() {
         if (this.outOfPlay(this.ball) || this.resting(this.ball, stepDt)) {
           if (this.apply(ruleDead(this.facts))) return;
         }
-        if (this.tryPendingContact("player")) continue;
+        if (this.tryPendingContact("player")) {
+          if (this.hitStop > 0) return;
+          continue;
+        }
         if (this.versus) {
           if (this.tryPendingContact("opponent")) continue;
         } else {
@@ -34401,6 +37076,7 @@ void main() {
       const power = swing.kind === "smash" ? Math.max(0.55, swing.intensity) : swing.kind === "flick" ? Math.max(0.35, swing.intensity * 0.85) : Math.max(0.4, swing.intensity);
       const height = side === "player" ? clamp(0.45 + this.height * 0.4, 0.08, 1) : 0.5;
       this.ball = strike(this.ball, { kind: swing.kind, intensity: power, angle: swing.angle, aimError, height, side });
+      if (side === "player") this.markContact(swing.kind, HIT_STOP);
       const quality = 1 - Math.abs(aimError) * 0.85;
       if (quality < 0.2) gameBus.callout("MISHIT");
       else if (swing.kind === "smash") gameBus.callout("SMASH!");
@@ -34411,6 +37087,7 @@ void main() {
       this.facts = emptyFacts("rally", side);
       this.still = 0;
       this.rallyHits += 1;
+      gameBus.publish({ rally: this.rallyHits });
       this.thump("hit", impact);
       gameFeedback.send(side, "hit", clamp(0.4 + intensity * 0.5, 0, 1), shotLabel2(kind));
       this.publish({
@@ -34418,7 +37095,7 @@ void main() {
         phase: "playing",
         speed: pace(this.ball),
         winner: null,
-        context: this.rallyHits >= 6 ? `Rally ${this.rallyHits}` : ""
+        context: ""
       });
     }
     hitServe(side, intensity, angle, aimError) {
@@ -34431,10 +37108,12 @@ void main() {
         height: side === "player" ? clamp(0.4 + this.height * 0.2, 0, 1) : 0.4,
         side
       });
+      if (side === "player") this.markContact("forehand", SERVE_HIT_STOP);
       this.facts = emptyFacts("serve", side);
       this.phase = "playing";
       this.still = 0;
       this.rallyHits = 1;
+      gameBus.publish({ rally: 1 });
       this.pending = { player: null, opponent: null };
       this.frame.trail.length = 0;
       this.thump(side === "player" ? "hit" : "serve", 0.7);
@@ -34466,6 +37145,7 @@ void main() {
     }
     /* --------------------------------------------------------------- flow */
     beginServe() {
+      gameBus.publish({ rally: 0 });
       if (winnerOf(this.scores.player, this.scores.opponent)) return;
       this.server = serverFor(this.scores.player, this.scores.opponent);
       this.phase = "serve";
@@ -34568,6 +37248,15 @@ void main() {
       getTableAudio().play("ui");
       this.beginServe();
     }
+    /** The player's bat met the ball: the view drives the stroke from this moment and point. */
+    markContact(kind, stop) {
+      this.frame.strokeKind = kind;
+      this.frame.strokeAge = 1;
+      this.frame.contactAge = 0;
+      this.frame.contact = { x: this.ball.x, y: this.ball.y, z: this.ball.z };
+      this.frame.contactSeq += 1;
+      this.hitStop = stop;
+    }
     beginStroke(kind) {
       this.frame.strokeKind = kind;
       this.frame.strokeAge = 0;
@@ -34611,56 +37300,291 @@ void main() {
     return "";
   }
 
-  // ../../games/table-tennis/view/TableTennisView.ts
+  // games/table-tennis/view/TableTennisView.ts
   init_three_module();
 
-  // ../../games/table-tennis/view/arena.ts
+  // games/table-tennis/view/arena.ts
   init_three_module();
-  var FANS2 = [16747069, 12728890, 16052714];
+  var NEON = { blue: 3842303, violet: 10181887, pink: 16732120, amber: 16753226, warm: 16769720 };
+  var FANS2 = [10181887, 3842303, 16052714];
+  function neon(color, intensity = 4) {
+    return new MeshStandardMaterial({ color, emissive: color, emissiveIntensity: intensity, roughness: 0.4 });
+  }
   function createArena() {
     const root = new Group();
-    const floorMat = new MeshStandardMaterial({ color: 1711396, roughness: 0.85, metalness: 0.02, roughnessMap: roughnessNoise(16, 91) });
-    const metal = new MeshStandardMaterial({ color: 12107976, roughness: 0.35, metalness: 0.65 });
+    const metal = new MeshStandardMaterial({ color: 2764088, roughness: 0.35, metalness: 0.7 });
     const blue = new MeshPhysicalMaterial({
-      color: 1458042,
-      roughness: 0.7,
+      color: 1854092,
+      roughness: 0.72,
       metalness: 0,
-      clearcoat: 0.08,
-      clearcoatRoughness: 0.5
+      clearcoat: 0.1,
+      clearcoatRoughness: 0.35
     });
-    const white = new MeshStandardMaterial({ color: 16251903, roughness: 0.4, metalness: 0.02 });
-    const floor = new Mesh(new BoxGeometry(40, 0.18, 40), floorMat);
-    floor.position.set(0, -0.09, 2);
+    const white = new MeshStandardMaterial({ color: 16251903, roughness: 0.4, emissive: 16777215, emissiveIntensity: 0.05 });
+    const floor = new Mesh(
+      new PlaneGeometry(30, 34),
+      new MeshStandardMaterial({ color: 723994, roughness: 0.32, metalness: 0.5, roughnessMap: roughnessNoise(10, 95) })
+    );
+    floor.rotation.x = -Math.PI / 2;
+    floor.position.set(0, 0, 3);
     floor.receiveShadow = true;
     root.add(floor);
-    const surround = new Mesh(
-      new PlaneGeometry(9, 13),
-      new MeshStandardMaterial({ map: rubberFloorTexture([92, 28, 36], 5), roughness: 0.78, metalness: 0 })
+    const court = new Mesh(
+      new PlaneGeometry(7, 12),
+      new MeshStandardMaterial({ color: 1185072, roughness: 0.6, metalness: 0.2 })
     );
-    surround.rotation.x = -Math.PI / 2;
-    surround.position.set(0, 2e-3, 0.8);
-    surround.receiveShadow = true;
-    root.add(surround);
-    const backBoards = createAdBoards(9, 0.72, "#ff8a3d");
-    backBoards.position.set(0, 0, 7.3);
-    root.add(backBoards);
-    for (const side of [-1, 1]) {
-      const boards = createAdBoards(13, 0.72, "#ff8a3d");
-      boards.position.set(side * 4.5, 0, 0.8);
-      boards.rotation.y = Math.PI / 2;
-      root.add(boards);
-      const stand = createStand({ length: 18, rows: 10, seatColor: 2502733, crowdColors: FANS2, rowRise: 0.5 });
-      stand.position.set(side * 6.6, 0, 1.5);
-      stand.rotation.y = side * (Math.PI / 2);
-      root.add(stand);
+    court.rotation.x = -Math.PI / 2;
+    court.position.set(0, 2e-3, 0.6);
+    court.receiveShadow = true;
+    root.add(court);
+    for (const x of [-3.5, 3.5]) {
+      const line = new Mesh(new BoxGeometry(0.025, 0.01, 12), neon(NEON.warm, 1.4));
+      line.position.set(x, 5e-3, 0.6);
+      root.add(line);
     }
-    const endStand = createStand({ length: 16, rows: 12, seatColor: 2502733, crowdColors: FANS2, rowRise: 0.5 });
-    endStand.position.set(0, 0, 8.6);
-    root.add(endStand);
-    root.add(createRoof({ width: 18, length: 18, height: 7.5, centerZ: 2 }));
+    root.add(walls());
+    root.add(ceilingArcs());
+    root.add(screens());
+    root.add(signs());
+    root.add(props());
+    root.add(balconies());
     root.add(table(blue, white, metal));
     root.add(lights());
     return root;
+  }
+  function walls() {
+    const group = new Group();
+    const wallMat = new MeshStandardMaterial({ color: 987172, roughness: 0.75, metalness: 0.2 });
+    const panelMat = new MeshStandardMaterial({ color: 1579574, roughness: 0.5, metalness: 0.4 });
+    const back = new Mesh(new PlaneGeometry(22, 10), wallMat);
+    back.position.set(0, 5, 10.5);
+    back.rotation.y = Math.PI;
+    group.add(back);
+    for (const side of [-1, 1]) {
+      const wall = new Mesh(new PlaneGeometry(26, 2.5), wallMat);
+      wall.position.set(side * 8, 1.25, 1);
+      wall.rotation.y = -side * (Math.PI / 2);
+      group.add(wall);
+      for (let i = 0; i < 6; i += 1) {
+        const panel = new Mesh(new BoxGeometry(0.1, 2.2, 1.9), panelMat);
+        panel.position.set(side * 7.93, 1.2, -3 + i * 2.2);
+        group.add(panel);
+      }
+      const balcony = new Mesh(new BoxGeometry(0.06, 0.06, 22), neon(NEON.violet, 4.5));
+      balcony.position.set(side * 7.2, 2.55, 1);
+      group.add(balcony);
+      const skirting = new Mesh(new BoxGeometry(0.05, 0.05, 20), neon(NEON.amber, 2.6));
+      skirting.position.set(side * 6.4, 0.32, 1);
+      group.add(skirting);
+    }
+    const frame = new Mesh(new BoxGeometry(14, 0.06, 0.06), neon(NEON.blue, 4));
+    frame.position.set(0, 1.25, 10.3);
+    group.add(frame);
+    return group;
+  }
+  function ceilingArcs() {
+    const group = new Group();
+    const specs = [
+      // z, radius, centreY, colour
+      [3, 8.2, -3.4, NEON.blue],
+      [6, 8.6, -3.6, NEON.pink],
+      [9, 9, -3.8, NEON.blue],
+      [4.5, 8.4, -3.9, NEON.amber]
+    ];
+    for (const [z, r, y, color] of specs) {
+      const arc = new Mesh(new TorusGeometry(r, 0.045, 8, 96, Math.PI), neon(color, 5));
+      arc.position.set(0, y, z);
+      group.add(arc);
+    }
+    const shell = new Mesh(
+      new CylinderGeometry(9.4, 9.4, 18, 48, 1, true, -Math.PI / 2, Math.PI),
+      new MeshStandardMaterial({ color: 592408, roughness: 0.9, side: BackSide })
+    );
+    shell.rotation.z = Math.PI / 2;
+    shell.rotation.y = Math.PI / 2;
+    shell.position.set(0, -3.4, 3);
+    group.add(shell);
+    return group;
+  }
+  function screens() {
+    const group = new Group();
+    for (const [x, flip] of [
+      [-3.2, false],
+      [3.2, true]
+    ]) {
+      const texture = canvasTexture(1024, 640, (ctx, w, h) => drawSilhouetteScreen(ctx, w, h, flip));
+      const screen = new Mesh(
+        new PlaneGeometry(5.6, 3.5),
+        new MeshStandardMaterial({ map: texture, emissive: 16777215, emissiveMap: texture, emissiveIntensity: 0.9, roughness: 0.3 })
+      );
+      screen.position.set(x, 3.2, 10.35);
+      screen.rotation.y = Math.PI;
+      screen.scale.x = -1;
+      group.add(screen);
+      const bezel = new Mesh(new BoxGeometry(5.8, 3.7, 0.08), standard(328968, 0.4, 0.6));
+      bezel.position.set(x, 3.2, 10.42);
+      group.add(bezel);
+    }
+    return group;
+  }
+  function drawSilhouetteScreen(ctx, w, h, flip) {
+    const bg = ctx.createLinearGradient(0, 0, w, h);
+    bg.addColorStop(0, "#1a1150");
+    bg.addColorStop(0.5, "#2a1a6e");
+    bg.addColorStop(1, "#120c3a");
+    ctx.fillStyle = bg;
+    ctx.fillRect(0, 0, w, h);
+    ctx.fillStyle = "rgba(255,255,255,0.03)";
+    for (let y = 0; y < h; y += 4) ctx.fillRect(0, y, w, 1);
+    ctx.save();
+    if (flip) {
+      ctx.translate(w, 0);
+      ctx.scale(-1, 1);
+    }
+    ctx.translate(w * 0.5, h * 0.56);
+    ctx.strokeStyle = "rgba(150,120,255,0.85)";
+    ctx.fillStyle = "rgba(150,120,255,0.85)";
+    ctx.shadowColor = "#8f6bff";
+    ctx.shadowBlur = 40;
+    ctx.lineCap = "round";
+    ctx.lineJoin = "round";
+    ctx.beginPath();
+    ctx.arc(-20, -200, 44, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.lineWidth = 84;
+    ctx.beginPath();
+    ctx.moveTo(-15, -140);
+    ctx.lineTo(10, -20);
+    ctx.stroke();
+    ctx.lineWidth = 36;
+    ctx.beginPath();
+    ctx.moveTo(-10, -125);
+    ctx.lineTo(90, -110);
+    ctx.lineTo(170, -150);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(-25, -120);
+    ctx.lineTo(-110, -80);
+    ctx.lineTo(-150, -120);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.ellipse(205, -170, 34, 44, -0.6, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.lineWidth = 46;
+    ctx.beginPath();
+    ctx.moveTo(10, -20);
+    ctx.lineTo(-70, 70);
+    ctx.lineTo(-90, 180);
+    ctx.moveTo(10, -20);
+    ctx.lineTo(90, 80);
+    ctx.lineTo(150, 170);
+    ctx.stroke();
+    ctx.restore();
+    const v = ctx.createRadialGradient(w / 2, h / 2, h * 0.2, w / 2, h / 2, w * 0.7);
+    v.addColorStop(0, "rgba(0,0,0,0)");
+    v.addColorStop(1, "rgba(0,0,0,0.55)");
+    ctx.fillStyle = v;
+    ctx.fillRect(0, 0, w, h);
+  }
+  function signs() {
+    const group = new Group();
+    const texture = canvasTexture(1024, 256, (ctx, w, h) => {
+      ctx.fillStyle = "#0b0a20";
+      ctx.fillRect(0, 0, w, h);
+      ctx.font = "italic 800 150px system-ui, -apple-system, Segoe UI, sans-serif";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.shadowColor = "#9b7bff";
+      ctx.shadowBlur = 36;
+      const g = ctx.createLinearGradient(0, 0, w, 0);
+      g.addColorStop(0, "#b9a6ff");
+      g.addColorStop(1, "#8fc3ff");
+      ctx.fillStyle = g;
+      ctx.fillText("MotionPlay", w / 2, h / 2 + 6);
+      ctx.shadowBlur = 0;
+      ctx.fillStyle = "rgba(255,255,255,0.85)";
+      ctx.fillText("MotionPlay", w / 2, h / 2 + 6);
+    });
+    for (const side of [-1, 1]) {
+      const sign = new Mesh(
+        new PlaneGeometry(4.4, 1.1),
+        new MeshStandardMaterial({ map: texture, emissive: 16777215, emissiveMap: texture, emissiveIntensity: 1.3, roughness: 0.4 })
+      );
+      sign.position.set(side * 7.9, 1.75, 4.2);
+      sign.rotation.y = -side * (Math.PI / 2);
+      sign.scale.x = -1;
+      group.add(sign);
+      const glow2 = new Mesh(new BoxGeometry(0.04, 0.04, 4.6), neon(NEON.violet, 4));
+      glow2.position.set(side * 7.85, 1.15, 4.2);
+      group.add(glow2);
+    }
+    return group;
+  }
+  function props() {
+    const group = new Group();
+    const wood = standard(7031342, 0.6);
+    const dark = standard(1381916, 0.5, 0.4);
+    const leaf = new MeshStandardMaterial({ color: 3107642, roughness: 0.65, side: DoubleSide });
+    const leafGeo = new PlaneGeometry(0.16, 0.9);
+    leafGeo.translate(0, 0.45, 0);
+    for (const side of [-1, 1]) {
+      for (const z of [6.2, -0.5]) {
+        for (const dz of [-0.35, 0.35]) {
+          const pillar = new Mesh(new BoxGeometry(0.08, 2.4, 0.08), neon(NEON.warm, 2.2));
+          pillar.position.set(side * 6.9, 1.3, z + dz + 1.2);
+          group.add(pillar);
+        }
+        const pot = new Mesh(new CylinderGeometry(0.32, 0.26, 0.6, 20), dark);
+        pot.position.set(side * 6.6, 0.3, z);
+        pot.castShadow = true;
+        group.add(pot);
+        const potRing = new Mesh(new TorusGeometry(0.3, 0.012, 6, 32), neon(NEON.violet, 3));
+        potRing.rotation.x = Math.PI / 2;
+        potRing.position.set(side * 6.6, 0.04, z);
+        group.add(potRing);
+        for (let i = 0; i < 14; i += 1) {
+          const blade = new Mesh(leafGeo, leaf);
+          const a = i / 14 * Math.PI * 2;
+          blade.position.set(side * 6.6, 0.58, z);
+          blade.rotation.set(0.35 + i % 3 * 0.18, a, 0);
+          blade.scale.setScalar(0.8 + i % 4 * 0.15);
+          group.add(blade);
+        }
+      }
+      const top = new Mesh(new BoxGeometry(0.55, 0.08, 2.4), wood);
+      top.position.set(side * 6.2, 0.46, 2.6);
+      group.add(top);
+      for (const dz of [-1, 1]) {
+        const leg = new Mesh(new BoxGeometry(0.45, 0.42, 0.08), dark);
+        leg.position.set(side * 6.2, 0.21, 2.6 + dz);
+        group.add(leg);
+      }
+    }
+    return group;
+  }
+  function balconies() {
+    const group = new Group();
+    const lights2 = [];
+    for (const side of [-1, 1]) {
+      const stand = createStand({ length: 20, rows: 4, seatColor: 1776954, crowdColors: FANS2, rowRise: 0.42, density: 0.82 });
+      stand.position.set(side * 8.6, 2.6, 1);
+      stand.rotation.y = side * (Math.PI / 2);
+      group.add(stand);
+      const balcony = new Mesh(new BoxGeometry(1.4, 0.2, 22), standard(789788, 0.6, 0.3));
+      balcony.position.set(side * 7.9, 2.5, 1);
+      group.add(balcony);
+      for (let i = 0; i < 34; i += 1) {
+        const t = Math.sin(i * 12.9898 + side * 7.1) * 43758.5453;
+        const r = t - Math.floor(t);
+        lights2.push(new Vector3(side * (8.3 + i % 4 * 0.8), 3.7 + i % 4 * 0.42 + r * 0.2, -8 + (i * 0.6 + r * 0.4)));
+      }
+    }
+    const phones = new InstancedMesh(new SphereGeometry(0.035, 6, 4), neon(16774368, 6), lights2.length);
+    const m = new Matrix4();
+    lights2.forEach((p, i) => phones.setMatrixAt(i, m.makeTranslation(p.x, p.y, p.z)));
+    phones.instanceMatrix.needsUpdate = true;
+    group.add(phones);
+    return group;
   }
   function table(blue, white, metal) {
     const group = new Group();
@@ -34704,12 +37628,22 @@ void main() {
     const tape = new Mesh(new BoxGeometry(netWidth, 0.01, 0.01), white);
     tape.position.set(0, TABLE.surfaceY + TABLE.netHeight, 0);
     group.add(tape);
-    for (const x of [-(TABLE.halfWidth + 0.012), TABLE.halfWidth + 0.012]) {
-      const post = new Mesh(new CylinderGeometry(0.011, 0.011, TABLE.netHeight + 0.03, 10), metal);
+    const postGlow = new MeshStandardMaterial({ color: 12160255, emissive: 10775551, emissiveIntensity: 3.2 });
+    for (const x of [-(TABLE.halfWidth + TABLE.netOverhang), TABLE.halfWidth + TABLE.netOverhang]) {
+      const post = new Mesh(new BoxGeometry(0.03, TABLE.netHeight + 0.04, 0.05), metal);
       post.position.set(x, TABLE.surfaceY + TABLE.netHeight / 2, 0);
       post.castShadow = true;
       group.add(post);
+      const strip = new Mesh(new BoxGeometry(8e-3, TABLE.netHeight + 0.02, 0.054), postGlow);
+      strip.position.set(x + Math.sign(x) * 0.016, TABLE.surfaceY + TABLE.netHeight / 2, 0);
+      group.add(strip);
     }
+    const rim = new Mesh(
+      new BoxGeometry(TABLE.width + 0.05, 0.012, TABLE.length + 0.05),
+      new MeshStandardMaterial({ color: 7310847, emissive: 5996031, emissiveIntensity: 1.6 })
+    );
+    rim.position.y = TABLE.surfaceY - 0.1;
+    group.add(rim);
     return group;
   }
   function netMaterial() {
@@ -34746,38 +37680,107 @@ void main() {
   }
   function lights() {
     const group = new Group();
-    group.add(new AmbientLight(14149367, 0.12));
-    group.add(new HemisphereLight(15266559, 3807776, 0.35));
-    const sun = new DirectionalLight(16775407, 1.35);
-    sun.position.set(-1.8, 5.8, -1.2);
-    sun.target.position.set(0, 0.76, 0.15);
-    sun.castShadow = true;
-    sun.shadow.mapSize.set(2048, 2048);
-    sun.shadow.camera.near = 0.5;
-    sun.shadow.camera.far = 12;
-    sun.shadow.camera.left = -2.8;
-    sun.shadow.camera.right = 2.8;
-    sun.shadow.camera.top = 2.8;
-    sun.shadow.camera.bottom = -2.8;
-    sun.shadow.bias = -25e-5;
-    sun.shadow.normalBias = 0.02;
-    group.add(sun, sun.target);
-    const fill = new DirectionalLight(12179199, 0.3);
-    fill.position.set(2.4, 3.2, 2.5);
-    group.add(fill);
-    for (const x of [-0.8, 0.8]) {
-      const spot = new SpotLight(16250111, 11, 14, 0.55, 0.9, 1.6);
-      spot.position.set(x, 6.8, 0.15);
+    group.add(new AmbientLight(6974152, 0.08));
+    group.add(new HemisphereLight(9080063, 1707818, 0.22));
+    const key = new DirectionalLight(16774894, 1.1);
+    key.position.set(-1.2, 6, -1);
+    key.target.position.set(0, 0.76, 0.2);
+    key.castShadow = true;
+    key.shadow.mapSize.set(2048, 2048);
+    Object.assign(key.shadow.camera, { near: 0.5, far: 14, left: -3, right: 3, top: 3, bottom: -3 });
+    key.shadow.bias = -25e-5;
+    key.shadow.normalBias = 0.02;
+    group.add(key, key.target);
+    for (const x of [-0.9, 0.9]) {
+      const spot = new SpotLight(15986943, 6, 14, 0.5, 0.9, 1.6);
+      spot.position.set(x, 6.5, 0.2);
       spot.target.position.set(x * 0.15, 0.76, 0);
       group.add(spot, spot.target);
     }
+    const spill = [
+      [-6.5, 1.5, 4, NEON.violet, 3],
+      [6.5, 1.5, 4, NEON.violet, 3],
+      [-6.5, 1.5, -1, NEON.blue, 2],
+      [6.5, 1.5, -1, NEON.blue, 2],
+      [0, 2.2, 9.5, NEON.blue, 3],
+      [0, 4.5, 6, NEON.pink, 2]
+    ];
+    for (const [x, y, z, color, intensity] of spill) {
+      const light = new PointLight(color, intensity, 9, 2);
+      light.position.set(x, y, z);
+      group.add(light);
+    }
+    const rim = new DirectionalLight(10849279, 0.45);
+    rim.position.set(0, 3, 8);
+    rim.target.position.set(0, 1, 1.5);
+    group.add(rim, rim.target);
     return group;
   }
 
-  // ../../games/table-tennis/view/opponent.ts
+  // games/table-tennis/view/opponent.ts
   init_three_module();
+  var HOME_Z = TABLE.halfLength + 0.62;
+  var STEP_IN_Z = TABLE.halfLength + 0.3;
+  var FINISH_T = 0.9;
+  function createOpponent2() {
+    const athlete = new Athlete({
+      shirt: 2761552,
+      shorts: 1381916,
+      skin: 13210218,
+      hair: 1708815,
+      ring: 10189823,
+      equipment: "paddle",
+      shoes: 15921904
+    });
+    const object = new Group();
+    object.add(athlete.object);
+    let lastX = 0;
+    let z = HOME_Z;
+    let lastTime = -1;
+    return {
+      object,
+      apply(visual, time) {
+        const dt = lastTime < 0 ? 1 / 60 : clamp(time - lastTime, 0, 0.1);
+        lastTime = time;
+        const speed = dt > 0 ? Math.min(3, Math.abs(visual.x - lastX) / dt) : 0;
+        const lateral = Math.sign(visual.x - lastX);
+        lastX = visual.x;
+        const short = visual.ballZ > 0 && visual.ballZ < TABLE.halfLength * 0.55 && (visual.anim.endsWith("prep") || visual.anim === "forehand" || visual.anim === "backhand");
+        z += ((short ? STEP_IN_Z : HOME_Z) - z) * (1 - Math.exp(-6 * dt));
+        let swing = null;
+        let swingT = 1;
+        if (visual.anim === "forehand-prep" || visual.anim === "backhand-prep") {
+          swing = visual.anim === "forehand-prep" ? "forehand" : "backhand";
+          swingT = 0.12;
+        } else if (visual.anim === "forehand" || visual.anim === "backhand") {
+          swing = visual.anim;
+          swingT = CONTACT_T + clamp(visual.swing, 0, 1) * (FINISH_T - CONTACT_T);
+        } else if (visual.anim === "recover") {
+          swing = visual.hand;
+          swingT = FINISH_T;
+        }
+        athlete.apply(
+          {
+            x: visual.x,
+            z,
+            facing: -1,
+            speed: visual.anim === "move" ? Math.max(speed, 1.2) : speed * 0.5,
+            lateral,
+            swing,
+            swingT,
+            celebrate: visual.anim === "win" ? 1 : 0,
+            dejected: visual.anim === "lose" ? 1 : 0,
+            crouch: 0.7,
+            ball: { x: visual.ballX, y: visual.ballY, z: visual.ballZ }
+          },
+          dt,
+          time
+        );
+      }
+    };
+  }
 
-  // ../../games/table-tennis/view/racket.ts
+  // games/table-tennis/view/racket.ts
   init_three_module();
   function createRacket(rubberColor, scale = 1) {
     const root = new Group();
@@ -34800,245 +37803,74 @@ void main() {
     blade.castShadow = true;
     return root;
   }
+  function createArmSegment(kind) {
+    const root = new Group();
+    const skin = new MeshStandardMaterial({ color: 14198140, roughness: 0.58 });
+    const sleeve2 = new MeshStandardMaterial({ color: 2765636, roughness: 0.72 });
+    const r = kind === "upper" ? 1.22 : 1;
+    const profile = (kind === "upper" ? [[0, -0.05], [0.05, -0.04], [0.052, 0.2], [0.046, 0.6], [0.04, 0.95], [0, 1.04]] : [[0, -0.04], [0.038, -0.03], [0.043, 0.15], [0.04, 0.45], [0.031, 0.85], [0.027, 0.98], [0, 1.02]]).map(([rad, y]) => new Vector2(rad * (kind === "upper" ? r : 1), y));
+    root.add(new Mesh(new LatheGeometry(profile, 16), skin));
+    if (kind === "upper") {
+      const cuff = new Mesh(new CylinderGeometry(0.072, 0.07, 0.5, 16, 1, true), sleeve2);
+      cuff.position.y = 0.05;
+      root.add(cuff);
+    }
+    return root;
+  }
   function createPlayerRacket() {
     const root = new Group();
     const skin = new MeshStandardMaterial({ color: 14198140, roughness: 0.58 });
-    const sleeve = new MeshStandardMaterial({ color: 2765636, roughness: 0.72 });
-    const forearm = new Mesh(new CapsuleGeometry(0.036, 0.18, 4, 10), skin);
-    forearm.position.set(0.02, -0.16, 0.12);
-    forearm.rotation.x = 1.12;
-    forearm.rotation.z = 0.22;
-    const cuff = new Mesh(new CapsuleGeometry(0.04, 0.05, 3, 10), sleeve);
-    cuff.position.set(0.05, -0.28, 0.2);
-    cuff.rotation.x = 1.05;
-    cuff.rotation.z = 0.18;
-    const hand = new Mesh(new SphereGeometry(0.04, 14, 12), skin);
-    hand.scale.set(0.9, 0.62, 1);
-    hand.position.set(0.01, -0.03, 0.01);
+    const hand = new Group();
+    const palm = new Mesh(new CapsuleGeometry(0.03, 0.045, 4, 12), skin);
+    palm.scale.set(1.25, 1, 0.75);
+    palm.position.set(0.012, 0, 0.022);
+    hand.add(palm);
+    for (let i = 0; i < 4; i += 1) {
+      const finger = new Mesh(new CapsuleGeometry(0.0105, 0.04, 3, 8), skin);
+      finger.rotation.z = Math.PI / 2;
+      finger.rotation.y = 0.5;
+      finger.position.set(-6e-3, -0.022 + i * 0.016, -0.012);
+      finger.scale.setScalar(1 - i * 0.06);
+      hand.add(finger);
+      const tip = new Mesh(new SphereGeometry(0.0105, 8, 6), skin);
+      tip.position.set(-0.027, -0.022 + i * 0.016, 4e-3);
+      hand.add(tip);
+    }
+    const thumb = new Mesh(new CapsuleGeometry(0.0105, 0.03, 3, 8), skin);
+    thumb.position.set(0.01, 0.045, -0.01);
+    thumb.rotation.z = -0.7;
+    hand.add(thumb);
+    hand.position.set(0, -5e-3, 0);
+    hand.traverse((o) => o.castShadow = false);
     const racket = createRacket(11016234, 0.92);
     racket.position.set(0, 0.03, -0.01);
     racket.rotation.x = -0.12;
     racket.rotation.z = -0.08;
-    root.add(cuff, forearm, hand, racket);
+    root.add(hand, racket);
     return root;
   }
 
-  // ../../games/table-tennis/view/opponent.ts
-  function createOpponent2() {
-    const rig = buildRig();
-    return {
-      object: rig.object,
-      apply(visual, time) {
-        rig.object.position.set(visual.x, 0, TABLE.halfLength + 0.4);
-        const pose = poseFor(visual, time);
-        const breath = Math.sin(time * 1.7) * 6e-3;
-        rig.chest.position.y = 1.02 + breath;
-        rig.chest.rotation.set(pose.pitch, pose.yaw, pose.roll);
-        rig.head.rotation.set(pose.headPitch, pose.headYaw, 0);
-        rig.armR.rotation.set(pose.armR[0], pose.armR[1], pose.armR[2]);
-        rig.elbowR.rotation.set(pose.elbowR, 0, 0);
-        rig.armL.rotation.set(pose.armL[0], pose.armL[1], pose.armL[2]);
-        rig.elbowL.rotation.set(pose.elbowL, 0, 0);
-        rig.thighL.rotation.set(pose.hipL, 0, 0.04);
-        rig.shinL.rotation.set(pose.kneeL, 0, 0);
-        rig.thighR.rotation.set(pose.hipR, 0, -0.04);
-        rig.shinR.rotation.set(pose.kneeR, 0, 0);
-      }
-    };
-  }
-  function buildRig() {
-    const skin = standard2(13803642, 0.58);
-    const shirt = new MeshPhysicalMaterial({ color: 2052008, roughness: 0.6, sheen: 0.6, sheenColor: new Color(16777215) });
-    const shorts = standard2(1382172, 0.75);
-    const sock = standard2(15790057, 0.8);
-    const shoeMat = standard2(15921904, 0.42);
-    const hairMat = standard2(1708815, 0.75);
-    const object = new Group();
-    const chest = new Group();
-    const torsoGeo = new CapsuleGeometry(0.16, 0.26, 6, 14);
-    torsoGeo.scale(1.15, 1, 0.68);
-    const torso = new Mesh(torsoGeo, shirt);
-    torso.position.y = 0.22;
-    const collar = new Mesh(new TorusGeometry(0.055, 0.012, 6, 16), standard2(1382172, 0.6));
-    collar.rotation.x = Math.PI / 2;
-    collar.position.y = 0.43;
-    chest.add(collar);
-    torso.castShadow = true;
-    const neck = new Mesh(new CylinderGeometry(0.05, 0.06, 0.1, 10), skin);
-    neck.position.y = 0.45;
-    chest.add(torso, neck);
-    const head = new Group();
-    head.position.y = 0.52;
-    const skull = new Mesh(new SphereGeometry(0.115, 20, 16), skin);
-    skull.castShadow = true;
-    const hair = new Mesh(new SphereGeometry(0.118, 16, 12), hairMat);
-    hair.position.set(0, 0.03, 0.025);
-    hair.scale.set(1.06, 0.8, 1.02);
-    const eyeMat = standard2(1711396, 0.4);
-    const leftEye = new Mesh(new SphereGeometry(0.012, 8, 8), eyeMat);
-    leftEye.position.set(0.038, 0.02, -0.1);
-    const rightEye = leftEye.clone();
-    rightEye.position.x = -0.038;
-    head.add(skull, hair, leftEye, rightEye);
-    chest.add(head);
-    const armR = hang(0.26, 0.042, shirt);
-    armR.position.set(-0.22, 0.36, 0.02);
-    const elbowR = hang(0.24, 0.036, skin);
-    elbowR.position.y = -0.26;
-    const racket = createRacket(10296360, 1);
-    racket.position.set(0, -0.28, -0.02);
-    racket.rotation.x = 1.25;
-    elbowR.add(racket);
-    armR.add(elbowR);
-    const armL = hang(0.28, 0.045, shirt);
-    armL.position.set(0.24, 0.38, 0);
-    const elbowL = hang(0.26, 0.038, skin);
-    elbowL.position.y = -0.28;
-    armL.add(elbowL);
-    chest.add(armR, armL);
-    const thighL = hang(0.42, 0.056, skin, 8);
-    const shortsLegL = new Mesh(new CylinderGeometry(0.085, 0.078, 0.26, 12), shorts);
-    shortsLegL.position.y = -0.11;
-    shortsLegL.castShadow = true;
-    thighL.add(shortsLegL);
-    thighL.position.set(0.1, 0.92, 0);
-    const shinL = hang(0.4, 0.045, skin, 8);
-    const sockL = new Mesh(new CylinderGeometry(0.043, 0.04, 0.14, 10), sock);
-    sockL.position.y = -0.33;
-    shinL.add(sockL);
-    shinL.position.y = -0.42;
-    const shoeL = new Mesh(new BoxGeometry(0.1, 0.05, 0.18), shoeMat);
-    shoeL.position.set(0, -0.42, -0.03);
-    shinL.add(shoeL);
-    thighL.add(shinL);
-    const thighR = hang(0.42, 0.056, skin, 8);
-    const shortsLegR = new Mesh(new CylinderGeometry(0.085, 0.078, 0.26, 12), shorts);
-    shortsLegR.position.y = -0.11;
-    shortsLegR.castShadow = true;
-    thighR.add(shortsLegR);
-    thighR.position.set(-0.1, 0.92, 0);
-    const shinR = hang(0.4, 0.045, skin, 8);
-    const sockR = sockL.clone();
-    shinR.add(sockR);
-    shinR.position.y = -0.4;
-    const shoeR = shoeL.clone();
-    shinR.add(shoeR);
-    thighR.add(shinR);
-    object.add(chest, thighL, thighR);
-    return { object, chest, head, armR, elbowR, armL, elbowL, thighL, shinL, thighR, shinR };
-  }
-  function poseFor(visual, time) {
-    const ready = basePose(visual);
-    const stride = visual.anim === "move" ? Math.sin(time * 7) * 0.28 : 0;
-    ready.hipL += stride;
-    ready.hipR -= stride;
-    ready.kneeL = 0.22 + Math.max(0, stride);
-    ready.kneeR = 0.22 + Math.max(0, -stride);
-    if (visual.anim === "win") {
-      return { ...ready, pitch: -0.18, armR: [-1.15, 0.1, 0.2], elbowR: 0.2, armL: [-0.4, 0, -0.2], elbowL: 0.3 };
-    }
-    if (visual.anim === "lose") {
-      return { ...ready, pitch: 0.28, yaw: 0.15, headPitch: 0.35, armR: [0.4, 0.1, 0.7], elbowR: 1.2 };
-    }
-    if (visual.anim === "recover") {
-      const follow = visual.hand === "backhand" ? backhandPose(1) : forehandPose(1);
-      return blend(follow, ready, 1 - visual.swing);
-    }
-    if (visual.anim === "forehand" || visual.anim === "forehand-prep") {
-      return forehandPose(visual.anim === "forehand-prep" ? 0.08 : visual.swing);
-    }
-    if (visual.anim === "backhand" || visual.anim === "backhand-prep") {
-      return backhandPose(visual.anim === "backhand-prep" ? 0.08 : visual.swing);
-    }
-    return ready;
-  }
-  function basePose(visual) {
-    return {
-      pitch: -0.08,
-      yaw: clamp(-visual.ballX * 0.12, -0.2, 0.2),
-      roll: 0,
-      headPitch: visual.ballZ < 0 ? 0.16 : 0.04,
-      headYaw: clamp(-visual.ballX * 0.4, -0.45, 0.45),
-      armR: [1.05, 0.15, 0.22],
-      elbowR: 0.28,
-      armL: [0.45, -0.1, -0.35],
-      elbowL: 0.45,
-      hipL: 0.18,
-      kneeL: 0.38,
-      hipR: 0.18,
-      kneeR: 0.38
-    };
-  }
-  function forehandPose(t) {
-    return {
-      pitch: -0.04,
-      yaw: -0.55 + t * 1.15,
-      roll: 0.12 - t * 0.28,
-      headPitch: 0.08,
-      headYaw: -0.2 + t * 0.3,
-      armR: [0.45 - t * 0.55, -0.7 + t * 1.5, 1.15 - t * 1.3],
-      elbowR: 1.35 - t * 1.05,
-      armL: [0.3, 0.1, -0.3],
-      elbowL: 0.8,
-      hipL: 0.08,
-      kneeL: 0.28,
-      hipR: 0.2,
-      kneeR: 0.18
-    };
-  }
-  function backhandPose(t) {
-    return {
-      pitch: -0.02,
-      yaw: 0.5 - t * 1.05,
-      roll: -0.08 + t * 0.2,
-      headPitch: 0.1,
-      headYaw: 0.2 - t * 0.25,
-      armR: [0.55, 0.85 - t * 1.4, 0.2 + t * 0.4],
-      elbowR: 1.2 - t * 0.7,
-      armL: [0.5, -0.2, -0.5],
-      elbowL: 0.6,
-      hipL: 0.2,
-      kneeL: 0.2,
-      hipR: 0.08,
-      kneeR: 0.26
-    };
-  }
-  function blend(from, to, amount) {
-    const t = clamp(amount, 0, 1);
-    return {
-      pitch: lerp2(from.pitch, to.pitch, t),
-      yaw: lerp2(from.yaw, to.yaw, t),
-      roll: lerp2(from.roll, to.roll, t),
-      headPitch: lerp2(from.headPitch, to.headPitch, t),
-      headYaw: lerp2(from.headYaw, to.headYaw, t),
-      armR: [lerp2(from.armR[0], to.armR[0], t), lerp2(from.armR[1], to.armR[1], t), lerp2(from.armR[2], to.armR[2], t)],
-      elbowR: lerp2(from.elbowR, to.elbowR, t),
-      armL: [lerp2(from.armL[0], to.armL[0], t), lerp2(from.armL[1], to.armL[1], t), lerp2(from.armL[2], to.armL[2], t)],
-      elbowL: lerp2(from.elbowL, to.elbowL, t),
-      hipL: lerp2(from.hipL, to.hipL, t),
-      kneeL: lerp2(from.kneeL, to.kneeL, t),
-      hipR: lerp2(from.hipR, to.hipR, t),
-      kneeR: lerp2(from.kneeR, to.kneeR, t)
-    };
-  }
-  function hang(length, radius, material, segments = 8) {
-    const pivot = new Group();
-    const mesh = new Mesh(new CapsuleGeometry(radius, Math.max(0.04, length - radius * 2), 3, segments), material);
-    mesh.position.y = -length / 2;
-    mesh.castShadow = true;
-    pivot.add(mesh);
-    return pivot;
-  }
-  function standard2(color, roughness) {
-    return new MeshStandardMaterial({ color, roughness, metalness: 0.02 });
-  }
-  function lerp2(from, to, t) {
-    return from + (to - from) * t;
-  }
-
-  // ../../games/table-tennis/view/TableTennisView.ts
+  // games/table-tennis/view/TableTennisView.ts
   var EYE_Y = 1.52;
   var EYE_Z = -2;
+  var FACE = new Vector3(9e-3, 0.138, -0.024);
+  var REACH_MIN = new Vector3(-0.52, -0.5, -0.84);
+  var REACH_MAX = new Vector3(0.62, 0.06, -0.4);
+  var ARRIVE = 0.06;
+  var FOLLOW = 0.2;
+  var RECOVER = 0.26;
+  var SHOULDER = new Vector3(0.24, -0.46, 0.06);
+  var FOREARM2 = 0.29;
+  var WRIST = new Vector3(0.012, -0.03, 0.03);
+  var NATURAL_REACH = 0.8;
+  var MAX_LUNGE = 0.6;
+  var UP = new Vector3(0, 1, 0);
+  var STROKES = {
+    forehand: { rot: (s, tilt) => [-0.5 - tilt * 0.18, -0.22 + s * 1.25, -0.42 + s * 1.35], load: -0.45, hit: 0.35, follow: [-0.34, 0.2, -0.12] },
+    flick: { rot: (s, tilt) => [-0.5 - tilt * 0.18 - s * 0.25, -0.22 + s * 0.8, -0.42 + s * 0.7], load: -0.3, hit: 0.3, follow: [-0.14, 0.14, -0.1] },
+    backhand: { rot: (s, tilt) => [-0.55 - tilt * 0.2, 0.42 - s * 1.35, 0.7 - s * 1.65], load: -0.3, hit: 0.4, follow: [0.32, 0.16, -0.1] },
+    smash: { rot: (s) => [-0.85 - s * 0.4, -0.1 + s * 0.6, -0.3 + s * 0.9], load: -0.5, hit: 0.45, follow: [-0.14, -0.2, -0.16] }
+  };
   var TableTennisView = class {
     constructor(parent2) {
       this.scene = new Scene();
@@ -35052,6 +37884,14 @@ void main() {
       this.eyeSmooth = new Vector3(0, EYE_Y, EYE_Z);
       this.lookSmooth = new Vector3(0, 0.9, 0.3);
       this.trail = [];
+      this.scratch = new Vector3();
+      this.scratch2 = new Vector3();
+      this.scratch3 = new Vector3();
+      this.base = { pos: new Vector3(), rot: new Euler() };
+      this.hit = { pos: new Vector3(), rot: new Euler() };
+      this.track = new Vector3(0.12, -0.32, -0.6);
+      this.trackWeight = 0;
+      this.lunge = 0;
       this.disposed = false;
       this.environment = null;
       this.lastPhase = "";
@@ -35059,25 +37899,25 @@ void main() {
       this.renderer = new WebGLRenderer({ antialias: true, alpha: false, powerPreference: "high-performance" });
       this.renderer.outputColorSpace = SRGBColorSpace;
       this.renderer.toneMapping = ACESFilmicToneMapping;
-      this.renderer.toneMappingExposure = 0.95;
+      this.renderer.toneMappingExposure = 0.9;
       this.renderer.shadowMap.enabled = true;
       this.renderer.shadowMap.type = PCFSoftShadowMap;
-      this.renderer.setClearColor(725024);
+      this.renderer.setClearColor(460314);
       this.renderer.domElement.className = "block h-full w-full";
       this.renderer.domElement.setAttribute("aria-label", "First-person table tennis");
       parent2.appendChild(this.renderer.domElement);
       this.camera = new PerspectiveCamera(58, 1, 0.05, 60);
       this.camera.position.copy(this.eyeSmooth);
-      this.scene.background = new Color(725024);
-      this.scene.fog = new Fog(725024, 12, 30);
+      this.scene.background = new Color(460314);
+      this.scene.fog = new Fog(460314, 14, 34);
       this.world.scale.x = -1;
       this.scene.add(this.world);
       this.world.add(createArena());
       this.ballMaterial = new MeshStandardMaterial({
-        color: 15890988,
-        roughness: 0.38,
+        color: 16513782,
+        roughness: 0.32,
         metalness: 0.03,
-        emissive: 4855808,
+        emissive: 12166911,
         emissiveIntensity: 0
       });
       this.ball = new Mesh(new SphereGeometry(TABLE.ballRadius, 28, 20), this.ballMaterial);
@@ -35085,7 +37925,7 @@ void main() {
       this.ball.scale.setScalar(1.4);
       const seam = new Mesh(
         new TorusGeometry(0.012, 16e-4, 6, 18),
-        new MeshStandardMaterial({ color: 14182944, roughness: 0.5 })
+        new MeshStandardMaterial({ color: 15131612, roughness: 0.5 })
       );
       seam.rotation.y = 0.7;
       this.ball.add(seam);
@@ -35094,29 +37934,30 @@ void main() {
       this.world.add(this.ball);
       const trailGeo = new SphereGeometry(TABLE.ballRadius * 0.7, 8, 8);
       for (let i = 0; i < 12; i += 1) {
-        const material = new MeshBasicMaterial({ color: 15890988, transparent: true, opacity: 0, depthWrite: false });
+        const material = new MeshBasicMaterial({ color: 13220095, transparent: true, opacity: 0, depthWrite: false, blending: AdditiveBlending });
         const mesh = new Mesh(trailGeo, material);
         mesh.visible = false;
         mesh.frustumCulled = false;
         this.trail.push(mesh);
         this.world.add(mesh);
       }
-      this.ringMaterial = new MeshBasicMaterial({ color: 16774888, transparent: true, opacity: 0, side: DoubleSide, depthWrite: false });
-      this.ring = new Mesh(new RingGeometry(0.03, 0.055, 28), this.ringMaterial);
-      this.ring.rotation.x = -Math.PI / 2;
-      this.ring.visible = false;
-      this.world.add(this.ring);
+      this.flashMaterial = new SpriteMaterial({ map: glowTexture(), color: 16774112, transparent: true, opacity: 0, depthWrite: false, blending: AdditiveBlending });
+      this.flash = new Sprite(this.flashMaterial);
+      this.flash.visible = false;
+      this.world.add(this.flash);
       this.opponent = createOpponent2();
       this.world.add(this.opponent.object);
       this.racket = createPlayerRacket();
-      this.camera.add(this.racket);
+      this.forearm = createArmSegment("forearm");
+      this.upperArm = createArmSegment("upper");
+      this.camera.add(this.racket, this.forearm, this.upperArm);
       this.scene.add(this.camera);
       const face = new PointLight(16775407, 0.12, 1.2, 2);
       face.position.set(0.08, -0.02, -0.2);
       this.camera.add(face);
       this.post = new PostFX(this.renderer, this.scene, this.camera, {
-        bloom: 0.25,
-        threshold: 2,
+        bloom: 0.42,
+        threshold: 2.2,
         vignette: 0.38,
         grain: 0.028,
         contrast: 1.06,
@@ -35149,16 +37990,24 @@ void main() {
         0.82 + Math.max(0, ball.y - TABLE.surfaceY) * (ball.z < 0 ? 0.14 : 0.03) - frame.impact * (this.reduceMotion ? 0 : 0.03),
         0.18
       );
-      const blend2 = 1 - Math.exp(-5 * Math.max(0, dt));
-      this.eyeSmooth.lerp(this.eye, blend2);
-      this.lookSmooth.lerp(this.look, blend2);
+      const blend = 1 - Math.exp(-5 * Math.max(0, dt));
+      this.eyeSmooth.lerp(this.eye, blend);
+      this.lookSmooth.lerp(this.look, blend);
       this.camera.position.copy(this.eyeSmooth);
+      const reachTarget = frame.contactAge < ARRIVE + FOLLOW ? frame.contact.z : frame.incoming && frame.armedAge >= 0 ? Math.min(frame.ball.z, -0.8) : null;
+      const wantLunge = reachTarget === null ? 0 : MathUtils.clamp(reachTarget - (this.eyeSmooth.z + NATURAL_REACH), 0, MAX_LUNGE);
+      const lungeRate = wantLunge > this.lunge ? 16 : 5;
+      this.lunge += (wantLunge - this.lunge) * (1 - Math.exp(-lungeRate * Math.max(0, dt)));
+      this.camera.position.z += this.lunge;
+      this.camera.position.y -= this.lunge * 0.22;
       this.camera.lookAt(this.lookSmooth);
       if (!this.reduceMotion) {
         this.camera.rotateZ(-frame.playerX * 0.028);
         this.camera.rotateX(frame.impact * 0.01);
       }
-      this.poseRacket(frame);
+      this.camera.updateMatrixWorld();
+      this.poseRacket(frame, dt);
+      this.poseForearm();
       this.ball.position.set(ball.x, ball.y, ball.z);
       this.ball.rotateX(ball.vz * dt * 2.4);
       this.ball.rotateZ(-ball.vx * dt * 2.4);
@@ -35177,11 +38026,13 @@ void main() {
         time
       );
       this.poseTrail(frame);
-      this.ring.visible = frame.impact > 0.04;
-      this.ring.position.set(ball.x, Math.max(ball.y, TABLE.surfaceY + 0.01), ball.z);
-      const spread = 0.35 + (1 - frame.impact) * 1.8;
-      this.ring.scale.setScalar(spread);
-      this.ringMaterial.opacity = frame.impact * 0.65;
+      const flashT = frame.contactAge / 0.16;
+      this.flash.visible = flashT < 1;
+      if (this.flash.visible) {
+        this.flash.position.set(frame.contact.x, frame.contact.y, frame.contact.z);
+        this.flash.scale.setScalar(0.05 + flashT * 0.15);
+        this.flashMaterial.opacity = (1 - flashT) ** 2 * 0.6;
+      }
       if (frame.phase !== this.lastPhase && (frame.phase === "point" || frame.phase === "matchover")) {
         cheerCrowd(frame.phase === "matchover" ? 1.2 : 0.6);
       }
@@ -35214,25 +38065,98 @@ void main() {
       this.renderer.forceContextLoss();
       this.renderer.domElement.remove();
     }
-    poseRacket(frame) {
-      const swing = strokeAmount(frame.strokeAge);
-      const backhand = frame.strokeKind === "backhand" && swing > 0 || swing === 0 && frame.playerAngle < -0.35;
-      const smash = frame.strokeKind === "smash" && swing > 0;
-      const lateral = 0.12 + frame.playerX * 0.38;
-      const reach = -0.6 - swing * 0.1;
-      this.racket.position.set(
-        lateral,
-        -0.32 + frame.playerY * 0.06 + swing * (smash ? 0.1 : 0.05),
-        reach
-      );
-      if (backhand) {
-        this.racket.rotation.set(-0.55 - frame.playerY * 0.2, 0.42 - swing * 1.35, 0.7 - swing * 1.65);
-      } else if (smash) {
-        this.racket.rotation.set(-0.85 - swing * 0.4, -0.1 + swing * 0.6, -0.3 + swing * 0.9);
+    poseRacket(frame, dt) {
+      const tilt = frame.playerY;
+      const angle = frame.playerAngle * 0.5;
+      const rest = this.scratch.set(0.12 + frame.playerX * 0.38, -0.32 + tilt * 0.06, -0.6);
+      const ballLocal = this.toCamera(frame.ball.x, frame.ball.y, frame.ball.z, this.scratch2);
+      const near = MathUtils.smoothstep(-frame.ball.z, -0.4, 0.9);
+      const wantTrack = frame.incoming ? 0.35 + near * 0.4 : 0;
+      this.trackWeight += (wantTrack - this.trackWeight) * (1 - Math.exp(-8 * dt));
+      const side = frame.incoming && ballLocal.x < rest.x - 0.08 ? "backhand" : "forehand";
+      const readyRot = STROKES[side].rot(0, tilt);
+      this.base.rot.set(readyRot[0], readyRot[1], readyRot[2] + angle);
+      if (frame.incoming) {
+        ballLocal.clamp(REACH_MIN, REACH_MAX).sub(this.faceOffset(this.base.rot, this.scratch3));
+        this.track.lerp(ballLocal, 1 - Math.exp(-10 * dt));
       } else {
-        this.racket.rotation.set(-0.5 - frame.playerY * 0.18 - frame.impact * 0.08, -0.22 + swing * 1.25, -0.42 + swing * 1.35);
+        this.track.lerp(rest, 1 - Math.exp(-6 * dt));
       }
-      this.racket.rotation.z += frame.playerAngle * 0.5;
+      this.base.pos.copy(rest).lerp(this.track, this.trackWeight);
+      const armedKind = frame.strokeKind ?? side;
+      if (frame.armedAge >= 0) {
+        const load = Math.min(1, frame.armedAge / 0.08);
+        const loaded = STROKES[armedKind].rot(STROKES[armedKind].load * load, tilt);
+        this.base.rot.set(loaded[0], loaded[1], loaded[2] + angle);
+        this.base.pos.z += 0.07 * load;
+        this.base.pos.x += (armedKind === "backhand" ? -0.06 : 0.07) * load;
+        this.base.pos.y += (armedKind === "smash" ? 0.12 : 0.02) * load;
+      }
+      const c = frame.contactAge;
+      const kind = frame.strokeKind ?? "forehand";
+      const stroke = STROKES[kind];
+      if (c < ARRIVE + FOLLOW + RECOVER) {
+        const hitRot = stroke.rot(stroke.hit, tilt);
+        this.hit.rot.set(hitRot[0], hitRot[1], hitRot[2] + angle);
+        this.toCamera(frame.contact.x, frame.contact.y, frame.contact.z, this.hit.pos).clamp(REACH_MIN, REACH_MAX);
+        this.hit.pos.sub(this.faceOffset(this.hit.rot, this.scratch3));
+        let pos;
+        let s;
+        let weight = 1;
+        if (c < ARRIVE) {
+          const e = 1 - (1 - c / ARRIVE) ** 3;
+          pos = this.scratch2.copy(this.base.pos).lerp(this.hit.pos, e);
+          s = stroke.load + (stroke.hit - stroke.load) * e;
+        } else {
+          const u = Math.min(1, (c - ARRIVE) / FOLLOW);
+          const e = 1 - (1 - u) ** 2;
+          pos = this.scratch2.set(stroke.follow[0], stroke.follow[1], stroke.follow[2]).multiplyScalar(e).add(this.hit.pos);
+          s = stroke.hit + (1 - stroke.hit) * e;
+          if (c > ARRIVE + FOLLOW) weight = 1 - MathUtils.smootherstep(c, ARRIVE + FOLLOW, ARRIVE + FOLLOW + RECOVER);
+        }
+        const r = stroke.rot(s, tilt);
+        this.racket.position.copy(this.base.pos).lerp(pos, weight);
+        this.racket.rotation.set(
+          MathUtils.lerp(this.base.rot.x, r[0], weight),
+          MathUtils.lerp(this.base.rot.y, r[1], weight),
+          MathUtils.lerp(this.base.rot.z, r[2] + angle, weight)
+        );
+        return;
+      }
+      const whiff = strokeAmount(frame.strokeAge);
+      this.racket.position.copy(this.base.pos);
+      if (whiff > 0) {
+        const w = STROKES[kind].rot(-0.2 + whiff * 1.2, tilt);
+        this.racket.position.z -= whiff * 0.1;
+        this.racket.position.x += STROKES[kind].follow[0] * whiff * 0.6;
+        this.racket.rotation.set(w[0], w[1], w[2] + angle);
+      } else {
+        this.racket.rotation.copy(this.base.rot);
+      }
+    }
+    /** Two-segment arm: a fixed-length forearm from the wrist back toward the shoulder, elbow dropped. */
+    poseForearm() {
+      const wrist = this.scratch3.copy(WRIST).applyEuler(this.racket.rotation).add(this.racket.position);
+      const elbow = this.scratch2.copy(SHOULDER).sub(wrist).normalize().multiplyScalar(FOREARM2).add(wrist);
+      elbow.y -= 0.05;
+      this.placeSegment(this.forearm, elbow, wrist);
+      this.placeSegment(this.upperArm, SHOULDER, elbow);
+    }
+    placeSegment(segment, from, to) {
+      const span = this.scratch.copy(to).sub(from);
+      const length = Math.max(0.05, span.length());
+      segment.position.copy(from);
+      segment.quaternion.setFromUnitVectors(UP, span.normalize());
+      segment.scale.set(1, length, 1);
+    }
+    /** Physics point → camera-local coordinates (the arm rig is parented to the camera). */
+    toCamera(x, y, z, out) {
+      out.set(-x, y, z);
+      return this.camera.worldToLocal(out);
+    }
+    /** Bat face offset from the rig origin for a given rig rotation. */
+    faceOffset(rot, out) {
+      return out.copy(FACE).applyEuler(rot);
     }
     poseTrail(frame) {
       const fast = Math.hypot(frame.ball.vx, frame.ball.vy, frame.ball.vz) > 3.2 && frame.phase === "playing";
@@ -35246,7 +38170,7 @@ void main() {
         mesh.visible = true;
         mesh.position.set(point.x, point.y, point.z);
         mesh.scale.setScalar(1 - i / (this.trail.length + 2));
-        mesh.material.opacity = (1 - i / this.trail.length) * 0.28;
+        mesh.material.opacity = (1 - i / this.trail.length) * 0.45;
       }
     }
     async loadEnvironment() {
@@ -35269,13 +38193,31 @@ void main() {
       }
     }
   };
+  var glow = null;
+  function glowTexture() {
+    if (glow) return glow;
+    const canvas = document.createElement("canvas");
+    canvas.width = canvas.height = 64;
+    const ctx = canvas.getContext("2d");
+    if (ctx) {
+      const g = ctx.createRadialGradient(32, 32, 0, 32, 32, 32);
+      g.addColorStop(0, "rgba(255,255,255,1)");
+      g.addColorStop(0.3, "rgba(255,240,220,0.55)");
+      g.addColorStop(1, "rgba(255,240,220,0)");
+      ctx.fillStyle = g;
+      ctx.fillRect(0, 0, 64, 64);
+    }
+    glow = new CanvasTexture(canvas);
+    glow.colorSpace = SRGBColorSpace;
+    return glow;
+  }
   function strokeAmount(age) {
     if (age < 0 || age > 0.42) return 0;
     if (age < 0.13) return age / 0.13;
     return 1 - (age - 0.13) / 0.29;
   }
 
-  // ../../games/tennis/TennisPhysics.ts
+  // games/tennis/TennisPhysics.ts
   var TENNIS = {
     length: 23.77,
     halfWidth: 4.115,
@@ -35295,7 +38237,7 @@ void main() {
     return { ...ball, y: 0, vy: Math.abs(ball.vy) * 0.74, vx: ball.vx * 0.99, vz: ball.vz * 0.992 };
   }
 
-  // ../../games/tennis/tennisSpec.ts
+  // games/tennis/tennisSpec.ts
   var tennisSpec = {
     id: "tennis",
     court: {
@@ -35326,7 +38268,7 @@ void main() {
     colors: { player: 4114175, opponent: 16757575, impact: 14217802 }
   };
 
-  // ../../games/engine/runtime.ts
+  // games/engine/runtime.ts
   var SIM_STEP = 1 / 60;
   function createFixedStepper(maxSteps = 4) {
     let accumulator = 0;
@@ -35339,7 +38281,7 @@ void main() {
     };
   }
 
-  // preview.ts
+  // e2e/preview/preview.ts
   var gameId = location.hash.slice(1) || "badminton";
   var mode = location.search.includes("versus") ? "versus" : "single";
   var parent = document.getElementById("stage");
@@ -35417,7 +38359,18 @@ void main() {
       const f = match.frame;
       const cam = view.camera.position;
       const r = (n) => Math.round(n * 100) / 100;
-      return { phase: f.phase, ball: [r(f.ball.x), r(f.ball.y), r(f.ball.z)], cam: [r(cam.x), r(cam.y), r(cam.z)], px: r(f.playerX) };
+      const bat = view.racket.position;
+      return {
+        phase: f.phase,
+        ball: [r(f.ball.x), r(f.ball.y), r(f.ball.z)],
+        cam: [r(cam.x), r(cam.y), r(cam.z)],
+        px: r(f.playerX),
+        bat: [r(bat.x), r(bat.y), r(bat.z)],
+        contactAge: r(f.contactAge),
+        strokeAge: r(f.strokeAge),
+        armedAge: r(f.armedAge),
+        incoming: f.incoming
+      };
     };
   } else {
     let match = null;

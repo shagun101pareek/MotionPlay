@@ -31,6 +31,8 @@ export interface GameSnapshot {
   lastPointTo: Side | null;
   /** Small context line under the scores, e.g. "Need 9 off 5" or "Deuce". */
   context: string;
+  /** Shots played in the current rally (serve counts as 1). Shown as "RALLY 12". */
+  rally: number;
 }
 
 export interface MotionDiagEvent {
@@ -67,6 +69,7 @@ const initialSnapshot: GameSnapshot = {
   calloutSeq: 0,
   lastPointTo: null,
   context: '',
+  rally: 0,
 };
 
 let snapshot: GameSnapshot = initialSnapshot;

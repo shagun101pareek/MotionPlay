@@ -5,7 +5,7 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { ClientEvents, ServerEvents, getGame } from '@motionplay/shared';
 import type { Difficulty, GameId, PlayMode, RoomCreatedPayload, RoomErrorPayload } from '@motionplay/shared';
-import { PairingModal } from '@/components/lobby/PairingModal';
+import { PairingPanel } from '@/components/lobby/PairingPanel';
 import { Button } from '@/components/shared/Button';
 import { Logo } from '@/components/shared/Logo';
 import { useLanOrigin } from '@/hooks/useLanOrigin';
@@ -14,7 +14,7 @@ import { useSocketStatus } from '@/hooks/useSocketStatus';
 import { clearHostRoom, markAutostart, writeHostRoom, type HostRoomRecord } from '@/lib/session';
 import { getSocket } from '@/lib/socket';
 import { controllerUrl } from '@/lib/urls';
-import { GameArtwork } from './GameArtwork';
+import { GameShot } from './GameShot';
 
 const difficulties: Difficulty[] = ['easy', 'medium', 'hard'];
 
@@ -112,93 +112,163 @@ export function GameSetup({ gameId, initialMode = 'single' }: { gameId: GameId; 
     router.push(`/game/${room.roomId}?game=${encodeURIComponent(room.gameId)}&mode=${room.mode ?? mode}`);
   };
 
+  const offline = server === 'offline';
+  const modes = [
+    { value: 'single' as const, title: 'Solo vs CPU', hint: 'One phone', icon: <PhoneIcon count={1} /> },
+    { value: 'versus' as const, title: '2 Players', hint: 'One phone each', icon: <PhoneIcon count={2} /> },
+  ];
+
   return (
-    <div className="min-h-dvh bg-ink">
-      <header className="mx-auto flex max-w-6xl items-center justify-between px-6 py-6">
+    <div className="relative min-h-dvh overflow-hidden bg-ink">
+      <div
+        className="pointer-events-none absolute inset-0 opacity-70"
+        style={{ background: `radial-gradient(60% 50% at 20% 10%, ${game.accentSoft} 0%, transparent 70%)` }}
+        aria-hidden
+      />
+      <header className="relative mx-auto flex max-w-6xl items-center justify-between px-6 py-6">
         <Link href="/">
           <Logo />
         </Link>
-        <Link href="/" className="text-sm text-mist hover:text-foam">
-          Library
+        <Link href="/" className="text-sm text-mist transition hover:text-foam">
+          All games
         </Link>
       </header>
-      <main className="mx-auto grid max-w-6xl items-center gap-10 px-6 pb-16 lg:grid-cols-[1.1fr_0.9fr]">
-        <GameArtwork gameId={gameId} className="w-full rounded-[28px]" />
-        <section>
-          <p className="font-mono text-xs tracking-[0.22em] text-signal">{game.genre.toUpperCase()}</p>
-          <h1 className="mt-3 font-display text-5xl">{game.title}</h1>
-          <p className="mt-4 text-lg leading-8 text-mist">{game.summary}</p>
-          <div className="mt-6">
-            <p className="text-sm text-mist">Players</p>
-            <div className="mt-2 grid grid-cols-2 gap-2">
-              {(
-                [
-                  ['single', 'Solo vs CPU', 'One phone. Beat the computer.'],
-                  ['versus', '2 Players', 'Two phones, head to head.'],
-                ] as const
-              ).map(([value, title, hint]) => (
-                <button
-                  key={value}
-                  type="button"
-                  aria-pressed={mode === value}
-                  onClick={() => setMode(value)}
-                  className={`rounded-2xl border px-4 py-3 text-left transition ${mode === value ? 'border-transparent text-ink' : 'border-white/10 bg-navy text-foam hover:border-white/30'}`}
-                  style={mode === value ? { background: game.accent } : undefined}
-                >
-                  <span className="block font-display text-lg">{title}</span>
-                  <span className={`block text-xs ${mode === value ? 'text-ink/70' : 'text-mist'}`}>{hint}</span>
-                </button>
-              ))}
-            </div>
+      <main className="relative mx-auto grid max-w-6xl gap-10 px-6 pb-16 pt-2 lg:grid-cols-[1.15fr_0.85fr] lg:gap-14">
+        <div className="lg:pt-8">
+          <div className="relative overflow-hidden rounded-[28px] ring-1 ring-white/10">
+            <GameShot gameId={gameId} priority alt={`${game.title} in play`} className="aspect-[16/10] w-full object-cover" />
+            <div className="pointer-events-none absolute inset-x-0 bottom-0 h-1/3 bg-gradient-to-t from-ink/80 to-transparent" aria-hidden />
           </div>
-          <div className={`mt-5 ${mode === 'versus' ? 'opacity-50' : ''}`}>
-            <p className="text-sm text-mist">CPU difficulty{mode === 'versus' ? ' (not used in 2-player)' : ''}</p>
-            <div className="mt-2 flex gap-2">
-              {difficulties.map((level) => (
-                <button
-                  key={level}
-                  type="button"
-                  onClick={() => setDifficulty(level)}
-                  className={`rounded-full px-4 py-2 text-sm ${difficulty === level ? 'bg-accent text-white' : 'bg-navy text-mist'}`}
-                >
-                  {difficultyLabel(gameId, level)}
-                </button>
-              ))}
-            </div>
-          </div>
-          <dl className="mt-6 space-y-2 text-sm text-mist">
-            <div className="flex justify-between gap-4"><dt>Mode</dt><dd className="text-foam">{mode === 'versus' ? 'Two players · one phone each' : 'Solo vs CPU'}</dd></div>
-            <div className="flex justify-between gap-4"><dt>Controller</dt><dd className="text-foam">{game.control}</dd></div>
-            <div className="flex justify-between gap-4"><dt>Match</dt><dd className="text-foam">{game.pointsLabel}</dd></div>
+          <dl className="mt-4 grid grid-cols-3 gap-3">
+            <Spec label="Controller" value={game.control} />
+            <Spec label="Match" value={game.pointsLabel} />
+            <Spec label="Players" value={game.players} />
           </dl>
-          <p className="mt-4 text-sm leading-6 text-mist">
-            No phone handy? Keyboard controls work as a fallback{mode === 'versus' ? ' — P1 on WASD + F/G/T, P2 on arrows + , . /' : ' — arrows to move, J/K/L to swing'}.
-          </p>
-          {onLocalhost && (
-            <p className="mt-4 text-sm leading-6 text-warn">
-              {lanOrigin
-                ? `The QR code will use ${lanOrigin} so a phone on this Wi-Fi can open it.`
-                : 'Open this page from the computer’s LAN address so a phone can scan the code.'}
-            </p>
+        </div>
+
+        <div className="lg:pt-8">
+          {room ? (
+            <PairingPanel
+              roomId={room.roomId}
+              gameId={room.gameId ?? gameId}
+              mode={room.mode ?? mode}
+              links={links}
+              controllers={presence.controllers}
+              onStart={() => openMatch(true)}
+              onPractice={() => openMatch(false)}
+              onCancel={cancel}
+            />
+          ) : (
+            <section aria-labelledby="setup-title">
+              <p className="font-mono text-[11px] tracking-[0.22em] text-signal">{game.genre.toUpperCase()}</p>
+              <h1 id="setup-title" className="mt-2 font-display text-5xl leading-tight">{game.title}</h1>
+              <p className="mt-3 text-base leading-7 text-mist">{game.summary}</p>
+
+              <fieldset className="mt-8">
+                <legend className="text-sm font-medium text-foam">Who’s playing?</legend>
+                <div className="mt-3 grid grid-cols-2 gap-3">
+                  {modes.map((option) => {
+                    const active = mode === option.value;
+                    return (
+                      <button
+                        key={option.value}
+                        type="button"
+                        aria-pressed={active}
+                        onClick={() => setMode(option.value)}
+                        className={`group relative flex items-center gap-3 rounded-2xl border px-4 py-3.5 text-left transition ${
+                          active ? 'bg-white/[0.06]' : 'border-white/10 bg-white/[0.02] hover:border-white/25'
+                        }`}
+                        style={active ? { borderColor: game.accent, boxShadow: `0 0 0 1px ${game.accent}` } : undefined}
+                      >
+                        <span className={`grid h-10 w-10 shrink-0 place-items-center rounded-xl ${active ? 'text-ink' : 'bg-white/[0.06] text-mist'}`} style={active ? { background: game.accent } : undefined}>
+                          {option.icon}
+                        </span>
+                        <span>
+                          <span className="block font-display text-base text-foam">{option.title}</span>
+                          <span className="block text-xs text-mist">{option.hint}</span>
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </fieldset>
+
+              {mode === 'single' && (
+                <fieldset className="mt-6">
+                  <legend className="text-sm font-medium text-foam">CPU difficulty</legend>
+                  <div className="mt-3 grid grid-cols-3 gap-1 rounded-2xl border border-white/10 bg-white/[0.02] p-1">
+                    {difficulties.map((level) => {
+                      const active = difficulty === level;
+                      return (
+                        <button
+                          key={level}
+                          type="button"
+                          aria-pressed={active}
+                          onClick={() => setDifficulty(level)}
+                          className={`rounded-xl px-3 py-2.5 text-sm font-medium transition ${active ? 'bg-white text-ink shadow' : 'text-mist hover:text-foam'}`}
+                        >
+                          {difficultyLabel(gameId, level)}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </fieldset>
+              )}
+
+              <Button className="mt-8 w-full py-4 text-base" onClick={createRoom} disabled={creating || offline}>
+                {creating ? 'Creating session…' : 'Create session'}
+                {!creating && (
+                  <svg viewBox="0 0 24 24" className="ml-2 h-4 w-4" fill="none" stroke="currentColor" strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+                    <path d="M5 12h14M13 6l6 6-6 6" />
+                  </svg>
+                )}
+              </Button>
+              <p className="mt-3 text-center text-xs text-mist">
+                {offline ? 'The game server is offline. Start it with npm run dev.' : 'Next: scan a QR code to turn your phone into the controller.'}
+              </p>
+              {error && <p className="mt-3 rounded-xl border border-danger/30 bg-danger/10 px-3 py-2 text-sm text-danger">{error}</p>}
+              {onLocalhost && !lanOrigin && (
+                <p className="mt-3 rounded-xl border border-warn/30 bg-warn/10 px-3 py-2 text-xs leading-5 text-warn">
+                  Open this page from the computer’s network address (not localhost) so your phone can reach it.
+                </p>
+              )}
+
+              <p className="mt-8 border-t border-white/10 pt-4 text-xs leading-5 text-mist">
+                <span className="text-foam/80">No phone?</span> Play on the keyboard —{' '}
+                {mode === 'versus' ? 'P1: WASD + F/G/T · P2: arrows + , . /' : 'arrows to move, J / K / L to swing'}.
+              </p>
+            </section>
           )}
-          <Button className="mt-6" onClick={createRoom} disabled={creating || server === 'offline'}>
-            {creating ? 'Creating session…' : 'Create session'}
-          </Button>
-          {error && <p className="mt-3 text-sm text-danger">{error}</p>}
-        </section>
+        </div>
       </main>
-      {room && (
-        <PairingModal
-          roomId={room.roomId}
-          gameId={room.gameId ?? gameId}
-          mode={room.mode ?? mode}
-          links={links}
-          controllers={presence.controllers}
-          onStart={() => openMatch(true)}
-          onPractice={() => openMatch(false)}
-          onCancel={cancel}
-        />
-      )}
     </div>
+  );
+}
+
+function Spec({ label, value }: { label: string; value: string }) {
+  return (
+    <div className="rounded-2xl border border-white/10 bg-white/[0.03] px-4 py-3">
+      <dt className="text-[11px] tracking-[0.14em] text-mist">{label.toUpperCase()}</dt>
+      <dd className="mt-1 text-sm leading-5 text-foam">{value}</dd>
+    </div>
+  );
+}
+
+function PhoneIcon({ count }: { count: 1 | 2 }) {
+  return (
+    <svg viewBox="0 0 24 24" className="h-5 w-5" fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+      {count === 1 ? (
+        <>
+          <rect x="7" y="3" width="10" height="18" rx="2.5" />
+          <path d="M11 17.5h2" />
+        </>
+      ) : (
+        <>
+          <rect x="3" y="5" width="8" height="15" rx="2" />
+          <rect x="13" y="4" width="8" height="15" rx="2" />
+          <path d="M6.5 17h1M16.5 16h1" />
+        </>
+      )}
+    </svg>
   );
 }
