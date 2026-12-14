@@ -281,13 +281,6 @@ export function GameShell({
           </div>
         </div>
       )}
-      {snap.phase !== 'waiting' && snap.phase !== 'matchover' && snap.phase !== 'paused' && (
-        <div className="absolute bottom-4 right-4 z-10 flex gap-2">
-          <Button variant="ghost" className="px-4 py-2" onClick={() => requestGameAction('pause')}>
-            Pause
-          </Button>
-        </div>
-      )}
     </div>
   );
 }
