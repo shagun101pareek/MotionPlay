@@ -18,12 +18,15 @@ yarn-error.log*
 Thumbs.db
 
 # Environment & secrets (keep committed *.example templates)
+# Includes apps/server/.env and apps/web/.env.local
 .env
 .env.*
 !.env.example
 !.env.*.example
+.envrc
+.envrc.*
 
-# TLS / local HTTPS certs & private keys
+# TLS / local HTTPS certs & private keys (certs/ holds the local key and CA)
 certs/
 *.pem
 *.key
@@ -31,6 +34,16 @@ certs/
 *.pfx
 *.crt
 *.cer
+*.csr
+*.p8
+id_rsa
+id_ed25519
+
+# Credential dumps
+secrets/
+*credentials.json
+*service-account*.json
+*serviceAccount*.json
 
 # Local / editor / tooling
 *.local
