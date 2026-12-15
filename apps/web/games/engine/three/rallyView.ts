@@ -48,7 +48,8 @@ export class RallyView {
     this.stage = new Stage(parent, {
       label: tennis ? 'Lawn tennis centre court' : 'Indoor badminton arena',
       background: tennis ? 0x7fb4e6 : 0x0a0f1e,
-      fov: tennis ? 46 : 50,
+      // Solo tennis uses a longer lens so the far player and their shots read at a glance.
+      fov: tennis ? (mode === 'versus' ? 46 : 40) : 50,
       exposure: tennis ? 1.0 : 1.05,
       post: tennis
         ? { bloom: 0.15, threshold: 2.4, vignette: 0.26, grain: 0.022, contrast: 1.06, saturation: 1.02 }
@@ -106,13 +107,18 @@ export class RallyView {
     // Broadcast camera behind Player 1. Versus pulls back and up so both players read clearly.
     const tennis = this.spec.id === 'tennis';
     const versus = this.mode === 'versus';
-    const back = tennis ? (versus ? 9.5 : 7.4) : versus ? 6.2 : 5.0;
+    // Solo tennis: a longer lens from further back, aimed just short of the net, keeps the whole
+    // near player in frame while making the far half (opponent and incoming ball) noticeably larger.
+    const soloTennis = tennis && !versus;
+    const back = tennis ? (versus ? 9.5 : 8.0) : versus ? 6.2 : 5.0;
     const height = tennis ? (versus ? 8.4 : 5.4) : versus ? 6.2 : 4.4;
     const followX = near.x * 0.45 + frame.ball.x * 0.15;
     const baseZ = Math.min(near.z, this.spec.depthBand.home + 1.5);
+    const lookZ = soloTennis ? this.spec.court.netZ - 1.4 : this.spec.court.netZ + (tennis ? 3.5 : 1.8);
+    const lookY = soloTennis ? 0 : tennis ? 0.6 : 1.4;
     this.stage.follow(
       { x: followX, y: height, z: baseZ - back },
-      { x: frame.ball.x * 0.25 + near.x * 0.2, y: tennis ? 0.6 : 1.4, z: this.spec.court.netZ + (tennis ? 3.5 : 1.8) },
+      { x: frame.ball.x * 0.25 + near.x * 0.2, y: lookY, z: lookZ },
       dt,
     );
     this.stage.render();

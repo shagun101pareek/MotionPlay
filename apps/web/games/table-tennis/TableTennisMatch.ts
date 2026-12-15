@@ -6,7 +6,9 @@ import {
   gameCommands,
   gameFeedback,
   inputFor,
+  matchLog,
   requestGameAction,
+  type CalloutTone,
   type GameSnapshot,
   type MatchPhase,
 } from '@/lib/gameBridge';
@@ -94,6 +96,9 @@ interface PendingSwing {
 
 const OTHER: Record<Side, Side> = { player: 'opponent', opponent: 'player' };
 
+/** What Player 1's last attempt at the incoming ball was, so a lost point can say why. */
+type SwingNote = 'none' | 'early' | 'late' | 'reach';
+
 /**
  * Table tennis match: official rules (TableTennisPhysics) + two independent hands.
  * Player 1 is always the near end. Player 2 (versus) or the CPU (solo) is the far end.
@@ -123,6 +128,7 @@ export class TableTennisMatch {
   private pending: Record<Side, PendingSwing | null> = { player: null, opponent: null };
   private rallyHits = 0;
   private hitStop = 0;
+  private swingNote: SwingNote = 'none';
 
   constructor(
     private readonly difficulty: Difficulty,
@@ -241,7 +247,7 @@ export class TableTennisMatch {
       else {
         trackOpponent(
           this.opponent,
-          { ball: this.ball, hitter: this.facts.hitter, bounces: this.facts.bounces, flight: this.facts.flight, difficulty: this.difficulty },
+          { ball: this.ball, hitter: this.facts.hitter, bounces: this.facts.bounces, flight: this.facts.flight, difficulty: this.difficulty, rally: this.rallyHits },
           dt,
         );
       }
@@ -306,6 +312,7 @@ export class TableTennisMatch {
         // The racket animates but the swing is an air shot and cannot touch the ball later.
         this.pending[side] = null;
         getTableAudio().play('swish');
+        if (side === 'player' && this.facts.hitter !== 'player') this.swingNote = 'early';
         if (side === 'player') inputFor(1).noteDiag('swing ignored: ball not on your side yet');
         return;
       }
@@ -352,6 +359,7 @@ export class TableTennisMatch {
         this.cooldown[side] = STROKE_COOLDOWN;
         if (side === 'player') {
           this.beginStroke(swing.kind);
+          this.noteMissedSwing();
           inputFor(1).noteDiag('collision checked: miss');
         }
       }
@@ -389,7 +397,10 @@ export class TableTennisMatch {
           if (pending.age > PENDING_WINDOW) {
             this.pending[side] = null;
             this.cooldown[side] = STROKE_COOLDOWN;
-            if (side === 'player') this.beginStroke(pending.kind);
+            if (side === 'player') {
+              this.beginStroke(pending.kind);
+              this.noteMissedSwing();
+            }
           }
         }
       }
@@ -425,6 +436,7 @@ export class TableTennisMatch {
           bounces: this.facts.bounces,
           flight: this.facts.flight,
           difficulty: this.difficulty,
+          rally: this.rallyHits,
         });
         if (reply) {
           this.ball = strike(this.ball, reply);
@@ -455,8 +467,10 @@ export class TableTennisMatch {
 
   private afterContact(side: Side, kind: TableShot, intensity: number, impact: number): void {
     this.facts = emptyFacts('rally', side);
+    this.swingNote = 'none';
     this.still = 0;
     this.rallyHits += 1;
+    matchLog.shot(side);
     gameBus.publish({ rally: this.rallyHits });
     this.thump('hit', impact);
     gameFeedback.send(side, 'hit', clamp(0.4 + intensity * 0.5, 0, 1), shotLabel(kind));
@@ -481,9 +495,11 @@ export class TableTennisMatch {
     });
     if (side === 'player') this.markContact('forehand', SERVE_HIT_STOP);
     this.facts = emptyFacts('serve', side);
+    this.swingNote = 'none';
     this.phase = 'playing';
     this.still = 0;
     this.rallyHits = 1;
+    matchLog.shot(side);
     gameBus.publish({ rally: 1 });
     this.pending = { player: null, opponent: null };
     this.frame.trail.length = 0;
@@ -558,6 +574,7 @@ export class TableTennisMatch {
 
   private award(winner: Side, reason: string): void {
     const loser = OTHER[winner];
+    const explained = this.explain(winner, reason);
     this.scores[winner] += 1;
     this.ball.vx = 0;
     this.ball.vy = 0;
@@ -569,8 +586,8 @@ export class TableTennisMatch {
     if (winner === 'player') inputFor(1).notePoint('player');
     else inputFor(1).notePoint('opponent');
 
-    const call = reason === 'Net' ? 'NET' : reason === 'Out' ? 'OUT' : reason === 'Fault' ? 'FAULT' : this.rallyHits <= 1 && reason === 'Point' ? 'ACE!' : 'POINT';
-    gameBus.callout(call === 'POINT' ? `POINT · ${this.label(winner).toUpperCase()}` : call);
+    gameBus.callout(explained.call, { hint: explained.hint, tone: explained.tone });
+    matchLog.point({ winner, category: explained.category, hint: explained.hint, error: explained.error, rally: this.rallyHits });
 
     const match = winnerOf(this.scores.player, this.scores.opponent);
     gameFeedback.send(winner, match ? 'match-won' : 'point-won', match ? 1 : 0.8, reason);
@@ -590,7 +607,8 @@ export class TableTennisMatch {
       return;
     }
     this.phase = 'point';
-    this.pointClock = 1.15;
+    // Long enough to read the call-out and the reason under it before the next serve.
+    this.pointClock = 1.7;
     this.publish({
       player: this.scores.player,
       opponent: this.scores.opponent,
@@ -600,6 +618,58 @@ export class TableTennisMatch {
       detail: `${reasonText(reason)} · ${this.label(winner)} point`,
     });
     getTableAudio().play(winner === 'player' || this.versus ? 'point' : 'lose');
+  }
+
+  /** A swing timed out without meeting the ball: too late, or the bat was never close enough. */
+  private noteMissedSwing(): void {
+    if (this.facts.hitter === 'player') return;
+    this.swingNote = Math.abs(this.ball.x - this.aimX) > STRIKE_REACH ? 'reach' : 'late';
+  }
+
+  /**
+   * The big call and one line saying why the point ended. In solo it is written to the player
+   * ("Too early · wait for the bounce"); in versus it names who erred.
+   */
+  private explain(winner: Side, reason: string): { call: string; hint: string; tone: CalloutTone; category: string; error: boolean } {
+    const hitter = this.facts.hitter;
+    const erred = OTHER[winner];
+    const solo = !this.versus;
+    const tone: CalloutTone = solo ? (winner === 'player' ? 'good' : 'bad') : 'neutral';
+    const who = (side: Side) => (solo && side === 'player' ? 'Your' : `${this.label(side)}'s`);
+
+    if (reason === 'Net') {
+      const tip = solo && erred === 'player' ? ' · tilt the phone up for more lift' : '';
+      return { call: 'NET', hint: `${who(erred)} shot caught the net${tip}`, tone, category: 'Into the net', error: true };
+    }
+    if (reason === 'Fault') {
+      return { call: 'FAULT', hint: `${who(erred)} serve must bounce once on each side`, tone, category: 'Serve fault', error: true };
+    }
+    if (reason === 'Out') {
+      const b = this.ball;
+      if (Math.abs(b.x) <= TABLE.halfWidth && Math.abs(b.z) <= TABLE.halfLength) {
+        return { call: 'OUT', hint: `${who(hitter)} shot bounced on its own side`, tone, category: 'Bounced own side', error: true };
+      }
+      const wide = Math.abs(b.x) - TABLE.halfWidth > Math.abs(b.z) - TABLE.halfLength;
+      const tip = solo && erred === 'player' ? (wide ? ' · keep the bat square' : ' · swing a little softer') : '';
+      return { call: wide ? 'WIDE' : 'LONG', hint: `${who(hitter)} shot missed the table${tip}`, tone, category: wide ? 'Wide' : 'Long', error: true };
+    }
+
+    // The ball beat the receiver (passed them, or bounced twice on their side).
+    const ace = this.rallyHits <= 1;
+    if (solo && erred === 'player') {
+      const hint =
+        this.swingNote === 'early'
+          ? 'Too early · wait for the bounce on your side'
+          : this.swingNote === 'late'
+            ? 'Too late · swing as the ball reaches the bat'
+            : this.swingNote === 'reach'
+              ? 'Out of reach · tilt to move the bat across'
+              : 'No swing · swing as the ball comes to you';
+      return { call: ace ? 'ACE' : 'MISSED', hint, tone, category: hint.split(' · ')[0]!, error: false };
+    }
+    const category = ace ? 'Ace' : 'Winner';
+    if (solo) return { call: ace ? 'ACE!' : 'WINNER!', hint: ace ? 'The CPU could not return your serve' : 'The CPU could not reach it', tone, category, error: false };
+    return { call: ace ? 'ACE!' : 'WINNER!', hint: `${this.label(erred)} could not return it`, tone, category, error: false };
   }
 
   private start(): void {
@@ -619,6 +689,7 @@ export class TableTennisMatch {
   }
 
   private restart(): void {
+    matchLog.reset();
     this.scores = { player: 0, opponent: 0 };
     this.paused = false;
     this.opponent.x = 0;

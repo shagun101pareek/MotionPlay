@@ -18,12 +18,24 @@ import { GameShot } from './GameShot';
 
 const difficulties: Difficulty[] = ['easy', 'medium', 'hard'];
 
-function difficultyLabel(gameId: GameId, level: Difficulty): string {
-  if (gameId !== 'table-tennis') return level.charAt(0).toUpperCase() + level.slice(1);
-  if (level === 'easy') return 'Beginner';
-  if (level === 'hard') return 'Advanced';
-  return 'Intermediate';
+/** Same three words in every game, so "Medium" means the same step up everywhere. */
+function difficultyLabel(level: Difficulty): string {
+  return level.charAt(0).toUpperCase() + level.slice(1);
 }
+
+/** Three-step grip / move / hit guide shown under the game shot before the match. */
+const HOW_TO_PLAY: Record<string, Array<{ title: string; text: string }>> = {
+  cricket: [
+    { title: 'Hold it like a bat', text: 'Grip the phone at the bottom, screen facing you, like a bat handle.' },
+    { title: 'Watch the delivery', text: 'Wait for the ball to come to you before you commit.' },
+    { title: 'Time the swing', text: 'Swing as the ball arrives. Faster swings hit harder.' },
+  ],
+  default: [
+    { title: 'Hold it like a racket', text: 'Grip the phone at the bottom, screen facing you.' },
+    { title: 'Tilt to move', text: 'Lean the phone left or right to get to the ball.' },
+    { title: 'Swing to hit', text: 'Swing as the ball reaches you. Faster swings hit harder.' },
+  ],
+};
 
 export function GameSetup({ gameId, initialMode = 'single' }: { gameId: GameId; initialMode?: PlayMode }) {
   const game = getGame(gameId);
@@ -144,6 +156,26 @@ export function GameSetup({ gameId, initialMode = 'single' }: { gameId: GameId; 
             <Spec label="Match" value={game.pointsLabel} />
             <Spec label="Players" value={game.players} />
           </dl>
+          <section aria-labelledby="how-title" className="mt-4 rounded-2xl border border-white/10 bg-white/[0.03] p-5">
+            <h2 id="how-title" className="text-[11px] tracking-[0.14em] text-mist">HOW TO PLAY</h2>
+            <ol className="mt-3 grid gap-4 sm:grid-cols-3">
+              {(HOW_TO_PLAY[gameId] ?? HOW_TO_PLAY.default)!.map((step, i) => (
+                <li key={step.title} className="flex gap-3">
+                  <span
+                    className="grid h-7 w-7 shrink-0 place-items-center rounded-full text-xs font-semibold text-ink"
+                    style={{ background: game.accent }}
+                    aria-hidden
+                  >
+                    {i + 1}
+                  </span>
+                  <span>
+                    <span className="block text-sm font-medium text-foam">{step.title}</span>
+                    <span className="mt-0.5 block text-xs leading-5 text-mist">{step.text}</span>
+                  </span>
+                </li>
+              ))}
+            </ol>
+          </section>
         </div>
 
         <div className="lg:pt-8">
@@ -184,7 +216,7 @@ export function GameSetup({ gameId, initialMode = 'single' }: { gameId: GameId; 
                           {option.icon}
                         </span>
                         <span>
-                          <span className="block font-display text-base text-foam">{option.title}</span>
+                          <span className="block text-base font-semibold text-foam">{option.title}</span>
                           <span className="block text-xs text-mist">{option.hint}</span>
                         </span>
                       </button>
@@ -207,7 +239,7 @@ export function GameSetup({ gameId, initialMode = 'single' }: { gameId: GameId; 
                           onClick={() => setDifficulty(level)}
                           className={`rounded-xl px-3 py-2.5 text-sm font-medium transition ${active ? 'bg-white text-ink shadow' : 'text-mist hover:text-foam'}`}
                         >
-                          {difficultyLabel(gameId, level)}
+                          {difficultyLabel(level)}
                         </button>
                       );
                     })}

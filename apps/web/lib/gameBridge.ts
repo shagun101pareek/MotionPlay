@@ -4,6 +4,7 @@ import type { ControllerSlot, ControllerState, FeedbackKind, GestureSample, Play
 export type MatchPhase = 'waiting' | 'serve' | 'playing' | 'paused' | 'point' | 'matchover';
 export type GameCommand = 'start' | 'pause' | 'restart';
 export type Side = 'player' | 'opponent';
+export type CalloutTone = 'good' | 'bad' | 'neutral' | '';
 
 /**
  * Score model shared by every game.
@@ -27,6 +28,10 @@ export interface GameSnapshot {
   /** Big centre-screen call: "SMASH", "OUT", "FOUR!". Bumps `calloutSeq` so repeats re-animate. */
   callout: string;
   calloutSeq: number;
+  /** One short line under the call-out explaining it, e.g. "Swung too early". Empty if none. */
+  calloutHint: string;
+  /** Colour of the call-out bar. Empty lets the HUD guess from the text. */
+  calloutTone: CalloutTone;
   /** Who won the most recent point (for the score flash). */
   lastPointTo: Side | null;
   /** Small context line under the scores, e.g. "Need 9 off 5" or "Deuce". */
@@ -67,6 +72,8 @@ const initialSnapshot: GameSnapshot = {
   mode: 'single',
   callout: '',
   calloutSeq: 0,
+  calloutHint: '',
+  calloutTone: '',
   lastPointTo: null,
   context: '',
   rally: 0,
@@ -93,16 +100,54 @@ export const gameBus = {
     snapshotListeners.forEach((listener) => listener());
   },
   /** Show a big centre call-out. Repeating the same text still re-triggers the animation. */
-  callout(text: string): void {
-    gameBus.publish({ callout: text, calloutSeq: snapshot.calloutSeq + 1 });
+  callout(text: string, options: { hint?: string; tone?: CalloutTone } = {}): void {
+    gameBus.publish({ callout: text, calloutHint: options.hint ?? '', calloutTone: options.tone ?? '', calloutSeq: snapshot.calloutSeq + 1 });
   },
   subscribe(listener: () => void): () => void {
     snapshotListeners.add(listener);
     return () => snapshotListeners.delete(listener);
   },
   reset(mode: PlayMode = 'single'): void {
+    matchLog.reset();
     snapshot = { ...initialSnapshot, mode };
     snapshotListeners.forEach((listener) => listener());
+  },
+};
+
+/**
+ * One finished point, written by the match engines for the end-of-match summary.
+ * `category` is a short, stable label for why it ended ("Too late", "Into the net", "Winner").
+ * `error` is true when the side that lost the point made the mistake with its own shot
+ * (net, out, fault) rather than being beaten by the other side's shot.
+ */
+export interface PointLog {
+  winner: Side;
+  category: string;
+  hint: string;
+  error: boolean;
+  rally: number;
+}
+
+export interface MatchLog {
+  points: PointLog[];
+  shots: Record<Side, number>;
+}
+
+let log: MatchLog = { points: [], shots: { player: 0, opponent: 0 } };
+
+/** Per-match record of shots and points. Not reactive: read it when the match ends. */
+export const matchLog = {
+  reset(): void {
+    log = { points: [], shots: { player: 0, opponent: 0 } };
+  },
+  shot(side: Side): void {
+    log.shots[side] += 1;
+  },
+  point(entry: PointLog): void {
+    log.points.push(entry);
+  },
+  get(): MatchLog {
+    return log;
   },
 };
 
