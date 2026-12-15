@@ -11,13 +11,15 @@ import { Logo } from '@/components/shared/Logo';
 import { useGameSnapshot } from '@/hooks/useGameSnapshot';
 import { useLanOrigin } from '@/hooks/useLanOrigin';
 import { useSessionPresence } from '@/hooks/useSessionPresence';
-import { gameAudio, gameBus, inputFor, onGameAction, requestGameAction, resetAllInputs } from '@/lib/gameBridge';
+import { gameAudio, gameBus, inputFor, matchLog, onGameAction, requestGameAction, resetAllInputs } from '@/lib/gameBridge';
 import { attachHostRelay } from '@/lib/hostRelay';
-import { pushHistory } from '@/lib/history';
+import { pushHistory, recordBestRally } from '@/lib/history';
+import { summarize, type MatchSummary } from '@/lib/matchSummary';
 import { consumeAutostart, readHostRoom } from '@/lib/session';
 import { getSocket } from '@/lib/socket';
 import { controllerUrl, getServerBaseUrl } from '@/lib/urls';
 import { GameHud } from './GameHud';
+import { MatchStats } from './MatchStats';
 
 const GameCanvas = dynamic(() => import('./GameCanvas'), {
   ssr: false,
@@ -69,6 +71,7 @@ export function GameShell({
   const [actionError, setActionError] = useState<string | null>(null);
   const [links, setLinks] = useState<Record<1 | 2, string | null>>({ 1: null, 2: null });
   const recorded = useRef(false);
+  const [summary, setSummary] = useState<{ stats: MatchSummary; best: number; newBest: boolean } | null>(null);
   const metaSource = useRef<'none' | 'query' | 'storage' | 'api' | 'presence'>('none');
 
   useEffect(() => {
@@ -171,9 +174,15 @@ export function GameShell({
   }, []);
 
   useEffect(() => {
-    if (snap.phase !== 'matchover') recorded.current = false;
+    if (snap.phase !== 'matchover') {
+      recorded.current = false;
+      setSummary(null);
+    }
     if (!meta || snap.phase !== 'matchover' || !snap.winner || recorded.current) return;
     recorded.current = true;
+    const stats = summarize(matchLog.get());
+    const best = stats.points > 0 ? recordBestRally(meta.gameId, stats.longestRally) : { best: 0, isNew: false };
+    setSummary({ stats, best: best.best, newBest: best.isNew });
     pushHistory({
       gameId: meta.gameId,
       result: snap.winner === 'player' ? 'win' : 'loss',
@@ -263,12 +272,22 @@ export function GameShell({
         </div>
       )}
       {game && snap.phase === 'matchover' && (
-        <div className="absolute inset-0 z-20 flex items-center justify-center bg-gradient-to-t from-black/85 to-black/40">
-          <div className="text-center">
+        <div className="absolute inset-0 z-20 flex items-center justify-center bg-gradient-to-t from-black/85 to-black/40 p-4">
+          <div className="w-full max-w-2xl text-center">
             <p className="font-mono text-xs tracking-[0.22em]" style={{ color: game.accent }}>
               FULL TIME · {snap.player} – {snap.opponent}
             </p>
             <h2 className="mt-3 font-display text-6xl">{snap.detail || 'Match over'}</h2>
+            {summary && summary.stats.points > 0 && (
+              <MatchStats
+                stats={summary.stats}
+                best={summary.best}
+                newBest={summary.newBest}
+                accent={game.accent}
+                playerLabel={snap.playerLabel || 'You'}
+                solo={mode === 'single'}
+              />
+            )}
             <div className="mt-6 flex justify-center gap-3">
               <Button onClick={() => requestGameAction('restart')}>Play again</Button>
               <Link href={`/play/${game.id}`} className="rounded-full bg-white/10 px-5 py-3 text-sm font-semibold text-foam hover:bg-white/20">

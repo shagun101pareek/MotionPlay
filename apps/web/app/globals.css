@@ -85,6 +85,12 @@ input[type='range'] {
   animation: callout-bar 1.15s cubic-bezier(0.2, 0.8, 0.2, 1) forwards;
 }
 
+/* A call-out with an explanation stays up longer so the reason can be read. */
+.hud-callout-long,
+.hud-callout-long .hud-callout-bar {
+  animation-duration: 1.9s;
+}
+
 @keyframes callout-fade {
   0%, 100% { opacity: 0; }
   12%, 80% { opacity: 1; }

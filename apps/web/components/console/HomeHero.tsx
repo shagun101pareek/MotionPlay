@@ -10,7 +10,7 @@ const CYCLE_MS = 6000;
 const STATS = [
   { value: '4', label: 'sports' },
   { value: '2', label: 'players' },
-  { value: '0', label: 'apps to install' },
+  { value: 'No app', label: 'just scan & swing' },
   { value: '60Hz', label: 'motion' },
 ];
 

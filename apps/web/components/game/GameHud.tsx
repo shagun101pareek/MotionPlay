@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import type { ControllerSeats, GameCatalogEntry, PlayMode } from '@motionplay/shared';
 import { Logo } from '@/components/shared/Logo';
-import { requestGameAction, type GameSnapshot, type Side } from '@/lib/gameBridge';
+import { requestGameAction, type CalloutTone, type GameSnapshot, type Side } from '@/lib/gameBridge';
 
 const OPP_COLOR = '#ff4fd8';
 
@@ -57,7 +57,7 @@ export function GameHud({
           </div>
         </div>
       </header>
-      <Callout text={snap.callout} seq={snap.calloutSeq} accent={game.accent} />
+      <Callout text={snap.callout} hint={snap.calloutHint} tone={snap.calloutTone} seq={snap.calloutSeq} accent={game.accent} />
       {offline && <p className="absolute inset-x-0 top-36 z-10 px-6 text-center text-sm text-warn">{offline}</p>}
     </>
   );
@@ -70,26 +70,27 @@ function goalLabel(game: GameCatalogEntry): string {
 function Scoreboard({ game, snap }: { game: GameCatalogEntry; snap: GameSnapshot }) {
   const left = snap.playerLabel || 'You';
   const right = snap.opponentLabel === 'CPU' ? 'Opponent' : snap.opponentLabel || 'Opponent';
-  const second = snap.rally > 1 && (snap.phase === 'playing' || snap.phase === 'point')
-    ? `RALLY ${snap.rally}`
-    : snap.context
-      ? snap.context.toUpperCase()
-      : phaseLabel(snap.phase).toUpperCase();
+  const second = secondLine(snap);
+  // Tennis: during a game the point score (15/30/40/AD) is what matters, so it takes the big
+  // digits and the games count rides alongside. At match end the games are the result.
+  const pointsFirst = Boolean(snap.playerSub || snap.opponentSub) && snap.phase !== 'matchover';
   return (
     <div className="flex flex-col items-center">
       <div className="hud-board flex items-stretch" style={{ ['--hud-a' as string]: game.accent, ['--hud-b' as string]: OPP_COLOR }}>
-        <ScoreCell label={left} value={snap.player} sub={snap.playerSub} color={game.accent} serving={snap.server === 'player'} flash={snap.lastPointTo === 'player'} side="player" />
+        <ScoreCell label={left} value={snap.player} sub={snap.playerSub} pointsFirst={pointsFirst} color={game.accent} serving={snap.server === 'player'} flash={snap.lastPointTo === 'player'} side="player" />
         <div className="hud-center flex flex-col items-center justify-center gap-1.5 px-3 sm:px-5">
           <span className="rounded-lg bg-white/[0.07] px-3 py-1 font-display text-[13px] font-semibold tracking-[0.08em] text-foam sm:text-base">
             {goalLabel(game) || game.title.toUpperCase()}
           </span>
-          <span key={second} className="animate-rise rounded-lg bg-white/[0.07] px-3 py-1 font-display text-[12px] font-medium tracking-[0.08em] text-foam/80 sm:text-sm">
-            {second}
-          </span>
+          {second && (
+            <span key={second} className="animate-rise rounded-lg bg-white/[0.07] px-3 py-1 font-display text-[12px] font-medium tracking-[0.08em] text-foam/80 sm:text-sm">
+              {second}
+            </span>
+          )}
         </div>
-        <ScoreCell label={right} value={snap.opponent} sub={snap.opponentSub} color={OPP_COLOR} serving={snap.server === 'opponent'} flash={snap.lastPointTo === 'opponent'} side="opponent" />
+        <ScoreCell label={right} value={snap.opponent} sub={snap.opponentSub} pointsFirst={pointsFirst} color={OPP_COLOR} serving={snap.server === 'opponent'} flash={snap.lastPointTo === 'opponent'} side="opponent" />
       </div>
-      <p className="mt-2 max-w-[56vw] truncate rounded-full bg-black/35 px-3 py-0.5 text-center text-xs font-medium text-foam/85 backdrop-blur" aria-live="polite">
+      <p className="mt-2 max-w-[56vw] truncate rounded-full bg-black/45 px-3.5 py-1 text-center text-sm font-medium text-foam/90 backdrop-blur" aria-live="polite">
         {snap.detail || phaseLabel(snap.phase)}
       </p>
     </div>
@@ -100,6 +101,7 @@ function ScoreCell({
   label,
   value,
   sub,
+  pointsFirst,
   color,
   serving,
   flash,
@@ -108,19 +110,22 @@ function ScoreCell({
   label: string;
   value: number;
   sub: string;
+  pointsFirst: boolean;
   color: string;
   serving: boolean;
   flash: boolean;
   side: Side;
 }) {
+  const big = pointsFirst ? sub || '0' : String(value);
+  const small = pointsFirst ? `G ${value}` : sub;
   const [bump, setBump] = useState(0);
-  const last = useRef(value);
+  const last = useRef(big);
   useEffect(() => {
-    if (value !== last.current) {
-      last.current = value;
+    if (big !== last.current) {
+      last.current = big;
       setBump((n) => n + 1);
     }
-  }, [value]);
+  }, [big]);
   return (
     <div
       className={`hud-cell hud-cell-${side} relative flex min-w-[108px] flex-col items-center justify-center px-6 py-2 sm:min-w-[140px]`}
@@ -136,11 +141,15 @@ function ScoreCell({
           className={`font-display text-4xl font-bold tabular-nums leading-none sm:text-6xl ${bump ? 'score-bump' : ''}`}
           style={{ color: '#ffffff', textShadow: flash ? `0 0 24px ${color}, 0 0 6px ${color}` : '0 2px 12px rgba(0,0,0,0.6)' }}
         >
-          {value}
+          {big}
         </span>
-        {sub && (
-          <span className="rounded-md px-1.5 py-0.5 font-display text-base font-semibold leading-none" style={{ background: `${color}33`, color }} title="Points in this game">
-            {sub}
+        {small && (
+          <span
+            className="rounded-md px-1.5 py-0.5 font-display text-base font-semibold leading-none"
+            style={{ background: `${color}33`, color }}
+            title={pointsFirst ? 'Games won' : 'Points in this game'}
+          >
+            {small}
           </span>
         )}
       </span>
@@ -207,18 +216,34 @@ const IconRestart = () => (
   </>
 );
 
-function Callout({ text, seq, accent }: { text: string; seq: number; accent: string }) {
+function Callout({ text, hint, tone, seq, accent }: { text: string; hint: string; tone: CalloutTone; seq: number; accent: string }) {
   if (!text || seq === 0) return null;
-  const bad = /OUT|NET|FAULT|BOWLED|CAUGHT|MISHIT|DROPPED|DOT/.test(text);
-  const color = bad ? '#ff6b7f' : /SIX|FOUR|WIN|ACE|SMASH|PERFECT|WINNER/.test(text) ? accent : '#f4f1ea';
+  const guess: CalloutTone = /OUT|NET|FAULT|BOWLED|CAUGHT|MISHIT|DROPPED|DOT/.test(text)
+    ? 'bad'
+    : /SIX|FOUR|WIN|ACE|SMASH|PERFECT|WINNER/.test(text)
+      ? 'good'
+      : 'neutral';
+  const resolved = tone || guess;
+  const color = resolved === 'bad' ? '#ff6b7f' : resolved === 'good' ? accent : '#f4f1ea';
   return (
     <div className="pointer-events-none absolute inset-0 z-20 overflow-hidden" aria-live="assertive">
-      <div key={seq} className="hud-callout flex flex-col items-center gap-2">
+      <div key={seq} className={`hud-callout flex flex-col items-center gap-2 ${hint ? 'hud-callout-long' : ''}`}>
         <p className="whitespace-nowrap font-display text-3xl font-semibold tracking-[0.12em] text-white sm:text-5xl">{text}</p>
         <span className="hud-callout-bar h-[3px] w-16 rounded-full" style={{ background: color, boxShadow: `0 0 14px ${color}` }} />
+        {hint && (
+          <p className="whitespace-nowrap rounded-full bg-black/50 px-4 py-1.5 text-base font-medium text-foam backdrop-blur sm:text-lg">{hint}</p>
+        )}
       </div>
     </div>
   );
+}
+
+/** Second pill under the goal: rally count, match context, or the phase. Empty when there is nothing to say. */
+function secondLine(snap: GameSnapshot): string {
+  if (snap.rally > 1 && (snap.phase === 'playing' || snap.phase === 'point')) return `RALLY ${snap.rally}`;
+  if (snap.context) return snap.context.toUpperCase();
+  if (snap.phase === 'playing' || snap.phase === 'point') return '';
+  return phaseLabel(snap.phase).toUpperCase();
 }
 
 export function phaseLabel(phase: string): string {
