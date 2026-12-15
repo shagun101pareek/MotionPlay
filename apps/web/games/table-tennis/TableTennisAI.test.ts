@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { createOpponent, trackOpponent, tuningFor } from './TableTennisAI';
+import { createOpponent, fatigue, trackOpponent, tuningFor } from './TableTennisAI';
 import type { Ball } from './TableTennisPhysics';
 
 const incoming: Ball = { x: 0.55, y: 1, z: 0.2, vx: 0, vy: 0.2, vz: 3, spin: 0, topspin: 0.4 };
@@ -31,4 +31,13 @@ test('advanced tracks faster than beginner and still respects the speed cap', ()
   trackOpponent(advanced, { ...ctx, difficulty: 'hard' }, 0.2, () => 0.2);
   assert.ok(advanced.x > beginner.x);
   assert.ok(advanced.x <= tuningFor('hard').speed * 0.2 + 0.0001);
+});
+
+test('long rallies tire the CPU, more on easier levels, and the effect is capped', () => {
+  assert.equal(fatigue('medium', 3), 0);
+  assert.ok(fatigue('medium', 12) > fatigue('medium', 6));
+  assert.ok(fatigue('easy', 12) > fatigue('medium', 12));
+  assert.ok(fatigue('medium', 12) > fatigue('hard', 12));
+  assert.ok(fatigue('hard', 200) <= 0.18 + 1e-9);
+  assert.ok(fatigue('medium', 200) <= 0.28 + 1e-9);
 });

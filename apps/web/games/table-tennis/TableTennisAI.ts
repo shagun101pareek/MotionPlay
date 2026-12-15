@@ -44,6 +44,8 @@ export interface AiContext {
   bounces: Record<Side, number>;
   flight: Flight | 'idle';
   difficulty: Difficulty;
+  /** Shots played so far in this rally (serve = 1). Long rallies tire the CPU. */
+  rally?: number;
 }
 
 interface Tuning {
@@ -72,9 +74,20 @@ export function createOpponent(): OpponentState {
 
 export function tuningFor(difficulty: Difficulty): Tuning {
   // Beginner: slow, error-prone, more misses. Advanced: fast reactions, tight aim, varied shots.
-  if (difficulty === 'easy') return { speed: 1.45, reaction: 0.22, error: 0.32, miss: 0.18, smash: 0.03 };
-  if (difficulty === 'hard') return { speed: 3.25, reaction: 0.035, error: 0.05, miss: 0.015, smash: 0.28 };
-  return { speed: 2.25, reaction: 0.09, error: 0.14, miss: 0.06, smash: 0.12 };
+  if (difficulty === 'easy') return { speed: 1.45, reaction: 0.22, error: 0.32, miss: 0.22, smash: 0.03 };
+  if (difficulty === 'hard') return { speed: 3.25, reaction: 0.035, error: 0.05, miss: 0.025, smash: 0.28 };
+  return { speed: 2.25, reaction: 0.09, error: 0.14, miss: 0.1, smash: 0.12 };
+}
+
+/**
+ * Rally fatigue: past the first few shots every extra exchange makes the CPU a little more likely
+ * to err, so a long rally the player keeps alive is rewarded instead of always ending in their miss.
+ * Grows slower on harder levels and is capped so the CPU never simply gives points away.
+ */
+export function fatigue(difficulty: Difficulty, rally = 0): number {
+  const per = difficulty === 'easy' ? 0.03 : difficulty === 'hard' ? 0.012 : 0.022;
+  const cap = difficulty === 'easy' ? 0.35 : difficulty === 'hard' ? 0.18 : 0.28;
+  return Math.min(cap, Math.max(0, rally - 4) * per);
 }
 
 export function trackOpponent(state: OpponentState, ctx: AiContext, dt: number, random: () => number = Math.random): void {
@@ -106,7 +119,7 @@ export function trackOpponent(state: OpponentState, ctx: AiContext, dt: number, 
     state.live = true;
     state.reaction = tuning.reaction;
     state.replan = 0;
-    state.mistake = random() < tuning.miss;
+    state.mistake = random() < tuning.miss + fatigue(ctx.difficulty, ctx.rally);
   }
   if (state.reaction > 0) {
     state.reaction -= dt;
@@ -118,7 +131,8 @@ export function trackOpponent(state: OpponentState, ctx: AiContext, dt: number, 
   if (state.replan <= 0) {
     const predicted = predictLandingX(ctx.ball, 'opponent');
     const urgency = clamp((ctx.ball.z + TABLE.halfLength) / TABLE.length, 0, 1);
-    const error = (random() - 0.5) * 2 * tuning.error * (1 - urgency * 0.75);
+    const tired = 1 + fatigue(ctx.difficulty, ctx.rally) * 2;
+    const error = (random() - 0.5) * 2 * tuning.error * tired * (1 - urgency * 0.75);
     state.targetX = clamp(predicted + error, -TABLE.halfWidth + 0.04, TABLE.halfWidth - 0.04);
     state.replan = 0.1;
   }
