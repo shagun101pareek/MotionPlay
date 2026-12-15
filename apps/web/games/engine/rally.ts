@@ -6,7 +6,9 @@ import {
   gameCommands,
   gameFeedback,
   inputFor,
+  matchLog,
   requestGameAction,
+  type CalloutTone,
   type MatchPhase,
   type Side,
 } from '@/lib/gameBridge';
@@ -142,6 +144,8 @@ export class RallyMatch {
   private hitter: Side = 'player';
   private bounces = 0;
   private serving = false;
+  /** Player 1's last failed attempt at the incoming ball, so a lost point can say why. */
+  private swingNote: 'none' | 'early' | 'late' | 'reach' = 'none';
   private lastShot: RallyShot = 'serve';
   private server: Side = 'player';
   private faults = 0;
@@ -299,7 +303,57 @@ export class RallyMatch {
     // The server's swing waits until they reach the service spot.
     if (this.phase === 'serve' && this.server === side) return;
     pending.age += dt;
-    if (pending.age > PENDING_WINDOW) this.pending[side] = null;
+    if (pending.age > PENDING_WINDOW) {
+      this.pending[side] = null;
+      if (side === 'player' && this.phase === 'playing' && this.hitter !== 'player') this.noteMissedSwing();
+    }
+  }
+
+  private noteMissedSwing(): void {
+    const { court, reach } = this.spec;
+    const athlete = this.athletes.player;
+    const dist = Math.hypot(this.ball.x - athlete.x, this.ball.z - athlete.z);
+    if (this.ball.z > court.netZ + 1 && this.ball.vz < 0) this.swingNote = 'early';
+    else if (dist > reach) this.swingNote = 'reach';
+    else this.swingNote = 'late';
+  }
+
+  /**
+   * One line under the call-out saying why the point ended. Solo speaks to the player
+   * ("Too early · wait for the ball"); versus names who erred.
+   */
+  private pointHint(winner: Side, reason: string): { hint: string; tone: CalloutTone; category: string; error: boolean } {
+    const solo = this.mode === 'single';
+    const erred = OTHER[winner];
+    const tone: CalloutTone = solo ? (winner === 'player' ? 'good' : 'bad') : 'neutral';
+    const whose = (side: Side) => (solo && side === 'player' ? 'Your' : side === 'opponent' && solo ? "The CPU's" : `${this.label(side)}'s`);
+    const mine = solo && erred === 'player';
+    const { court } = this.spec;
+    if (reason === 'Net' || reason === 'Short') {
+      return { hint: `${whose(erred)} shot didn't clear the net${mine ? ' · swing up and through' : ''}`, tone, category: 'Into the net', error: true };
+    }
+    if (reason === 'Fault' || reason === 'Double fault') {
+      return { hint: `${whose(erred)} serve missed the service box`, tone, category: 'Serve fault', error: true };
+    }
+    if (reason === 'Out') {
+      const wide = Math.abs(this.ball.x) > court.halfWidth && this.ball.z >= 0 && this.ball.z <= court.length;
+      const tip = mine ? (wide ? ' · aim more to the middle' : ' · swing a little softer') : '';
+      return { hint: `${whose(erred)} shot landed ${wide ? 'wide' : 'long'}${tip}`, tone, category: wide ? 'Wide' : 'Long', error: true };
+    }
+    // The ball beat the receiver.
+    if (mine) {
+      const hint =
+        this.swingNote === 'early'
+          ? 'Too early · wait until the ball is on your side'
+          : this.swingNote === 'late'
+            ? 'Too late · start the swing as the ball arrives'
+            : this.swingNote === 'reach'
+              ? 'Out of reach · tilt the phone to run to the ball'
+              : 'No swing · swing as the ball comes to you';
+      return { hint, tone, category: hint.split(' · ')[0]!, error: false };
+    }
+    const category = 'Winner';
+    return { hint: solo ? 'The CPU could not reach it' : `${this.label(erred)} could not return it`, tone, category, error: false };
   }
 
   private animate(side: Side, dt: number): void {
@@ -441,6 +495,7 @@ export class RallyMatch {
 
   private serve(side: Side, intensity: number, aim: number): void {
     this.rallyShots = 1;
+    matchLog.shot(side);
     gameBus.publish({ rally: 1 });
     const { court } = this.spec;
     const dir = side === 'player' ? 1 : -1;
@@ -566,8 +621,8 @@ export class RallyMatch {
     if (this.faults === 0) {
       this.faults = 1;
       this.phase = 'point';
-      this.pointClock = 0.9;
-      gameBus.callout('FAULT');
+      this.pointClock = 1.6;
+      gameBus.callout('FAULT', { hint: `${reason === 'Net' ? 'Into the net' : reason === 'Out' ? 'Long' : 'Missed the box'} · second serve`, tone: 'neutral' });
       gameFeedback.send(this.server, 'miss', 0.5, 'Fault');
       // Same server re-serves; the score does not change.
       this.publishScore(`${reason} · second serve`);
@@ -632,6 +687,7 @@ export class RallyMatch {
 
   private strike(side: Side, kind: ShotKind, intensity: number, aim: number, quality: number, call: string | null): void {
     this.rallyShots += 1;
+    matchLog.shot(side);
     gameBus.publish({ rally: this.rallyShots });
     const { court, contact } = this.spec;
     let shot: RallyShot = kind;
@@ -694,6 +750,7 @@ export class RallyMatch {
     this.hitter = side;
     this.bounces = 0;
     this.lastShot = shot;
+    this.swingNote = 'none';
     this.recomputePrediction();
     const color = shot === 'smash' ? 0xffd166 : side === 'player' ? this.spec.colors.player : this.spec.colors.opponent;
     this.impact(this.ball.x, this.ball.y, this.ball.z, color, shot === 'smash' ? 1 : 0.6);
@@ -781,7 +838,13 @@ export class RallyMatch {
     this.serving = false;
     this.faults = 0;
     inputFor(1).notePoint(`${winner} (${reason}; last hit by ${this.hitter})`);
-    gameBus.callout(call);
+    const solo = this.mode === 'single';
+    const explained = this.pointHint(winner, reason);
+    // From the player's side, being aced or passed is a miss, not a celebration.
+    const shown = solo && winner === 'opponent' && (reason === 'Winner' || reason === 'In') ? (call === 'ACE!' ? 'ACE' : 'MISSED') : call;
+    gameBus.callout(shown, { hint: explained.hint, tone: explained.tone });
+    const category = call === 'ACE!' && explained.category === 'Winner' ? 'Ace' : explained.category;
+    matchLog.point({ winner, category, hint: explained.hint, error: explained.error, rally: this.rallyShots });
 
     let matchWon = false;
     let context = '';
@@ -847,6 +910,7 @@ export class RallyMatch {
   }
 
   private restart(): void {
+    matchLog.reset();
     this.points = { player: 0, opponent: 0 };
     this.games = { player: 0, opponent: 0 };
     this.winner = null;
