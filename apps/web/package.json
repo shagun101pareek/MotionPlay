@@ -8,7 +8,7 @@
     "start": "next start -H 0.0.0.0 -p 3000",
     "lint": "eslint .",
     "typecheck": "tsc --noEmit",
-    "test": "tsx --test games/engine/registry.test.ts games/badminton/BadmintonPhysics.test.ts games/table-tennis/TableTennisPhysics.test.ts games/table-tennis/TableTennisAI.test.ts games/table-tennis/TableTennisGameplay.test.ts games/tennis/TennisPhysics.test.ts games/cricket/CricketPhysics.test.ts games/cricket/CricketMatch.test.ts games/engine/rally.test.ts games/table-tennis/TableTennisMatch.test.ts lib/gameBridge.test.ts"
+    "test": "tsx --test games/engine/registry.test.ts games/badminton/BadmintonPhysics.test.ts games/table-tennis/TableTennisPhysics.test.ts games/table-tennis/TableTennisAI.test.ts games/table-tennis/TableTennisGameplay.test.ts games/tennis/TennisPhysics.test.ts games/cricket/CricketPhysics.test.ts games/cricket/CricketMatch.test.ts games/engine/rally.test.ts games/table-tennis/TableTennisMatch.test.ts lib/gameBridge.test.ts lib/matchSummary.test.ts"
   },
   "dependencies": {
     "@motionplay/shared": "*",
