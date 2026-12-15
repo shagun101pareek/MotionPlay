@@ -38,3 +38,24 @@ export function pushHistory(match: Omit<MatchRecord, 'id' | 'playedAt'>): MatchR
   storage()?.setItem(KEY, JSON.stringify(history));
   return history;
 }
+
+const BEST_KEY = 'motionplay:best-rally';
+
+/** Records a rally length for a game; returns the best so far and whether this one set it. */
+export function recordBestRally(gameId: GameId, rally: number): { best: number; isNew: boolean } {
+  const store = storage();
+  let bests: Partial<Record<GameId, number>> = {};
+  try {
+    bests = JSON.parse(store?.getItem(BEST_KEY) ?? '{}') as Partial<Record<GameId, number>>;
+  } catch {
+    bests = {};
+  }
+  const previous = typeof bests[gameId] === 'number' ? bests[gameId]! : 0;
+  if (rally > previous) {
+    bests[gameId] = rally;
+    store?.setItem(BEST_KEY, JSON.stringify(bests));
+    // The first match ever sets a best too, but calling that "new" would be noise.
+    return { best: rally, isNew: previous > 0 };
+  }
+  return { best: previous, isNew: false };
+}
